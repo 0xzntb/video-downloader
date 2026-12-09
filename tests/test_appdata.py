@@ -289,8 +289,12 @@ def test_a_download_folder_override_is_used(no_environment, tmp_path, monkeypatc
 def test_a_folder_override_that_is_not_a_path_is_refused(
     no_environment, tmp_path, monkeypatch, value, reason
 ):
+    # Whatever this platform calls its own folder ($LOCALAPPDATA on Windows,
+    # ~/.local/share elsewhere): the point is that a refused value falls back to
+    # that folder rather than being used because it was unhelpful.
+    fallback = appdata.data_dir()
     monkeypatch.setenv("VIDDL_HOME", value)
-    assert appdata.data_dir() == Path.home() / ".local" / "share" / "viddl"
+    assert appdata.data_dir() == fallback
     assert appdata.overrides() == [appdata.Override("VIDDL_HOME", value.strip(), reason)]
 
 

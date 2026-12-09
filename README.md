@@ -687,11 +687,38 @@ It is deliberately small and local:
 * **Nothing loaded from elsewhere.** The page fetches only its own script and
   stylesheet, under a `default-src 'none'` content policy.
 
+**Getting your bearings.** The top bar is always there. A three-step trail —
+*Link*, *Quality*, *Saved* — says which part of the flow is on screen and takes
+you back to a step you have already passed, and **Start over** clears the page
+from wherever you are. `/` jumps to the link box and `Esc` backs out, the same
+two keys as the app. A step cannot be left while a download is running: that
+would not stop the download, only hide it.
+
+**What you have saved.** *Recent downloads* under the form is the list the
+app's **Recent** screen shows — newest first, the last eight. Picking a row
+puts its link back in the box and looks up its qualities again; nothing
+downloads until you choose one, and a row whose file has since gone says so
+rather than disappearing. **Copy path** on a row puts the file's address on the
+clipboard, ready to paste into a file manager or a terminal.
+
+**Where the next file goes.** *Save to*, under the link box, shows the folder
+downloads land in and lets you change it to one that already exists. The choice
+is written to the settings file as `download-dir`, the same setting the
+terminal app reads, so the next run starts there too; `--download-dir` and
+`VIDDL_DOWNLOAD_DIR` still outrank it, as the app's own order says. A settings
+file that cannot be written does not cost you the folder: the page saves there
+for this visit and says it could not remember it.
+
+**Light or dark.** The switch in the top bar cycles *System*, *Light* and
+*Dark*. *System* comes first because it is the default: the page follows the
+computer's setting until somebody pins one, and the pinned choice is applied
+before the page is first painted, so it never flashes the other scheme.
+
 Closing the terminal stops whatever is still downloading; a download that had
 already finished is in your downloads folder either way.
 
-What the page does not do: no playlists, no settings screen, and no ffmpeg
-setup prompt — a quality that needs an ffmpeg you do not have fails with the
+What the page does not do: no playlists, no settings screen beyond the save
+folder, and no ffmpeg setup prompt — a quality that needs an ffmpeg you do not have fails with the
 reason, and `viddl --update-ffmpeg` is the fix. It also cannot be hosted: yt-dlp
 and ffmpeg have to run on your computer, which is the whole point.
 
@@ -1336,7 +1363,9 @@ extension is checked too: both manifests, every file each references, and its
 JavaScript via Node — twice over, once through Chromium's `chrome.*` API and
 once through Firefox's `browser.*` promises. The local page (`--web`) is driven over real HTTP on a loopback socket: the
 token, the Host and Origin checks, the headers, the refusals, and a download
-that comes out the other end. The Windows installer files are checked from any
+that comes out the other end — and the page's own files are loaded in Chromium,
+where clicking a recent row opens its qualities and **Copy path** reaches the
+clipboard. The Windows installer files are checked from any
 platform, and the suite runs on Windows in CI.
 
 Regenerate the extension icons with `python3 tools/make_icons.py`.

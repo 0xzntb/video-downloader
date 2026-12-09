@@ -427,16 +427,44 @@ legend {
   white-space: nowrap;
 }
 
+/* The download in progress is a stage of its own. On a phone the quality
+   list is still above it, and this panel is what says the page moved on. */
+#progress {
+  margin-top: 1rem;
+  padding: 0.9rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  background: var(--panel);
+  scroll-margin-top: 5.5rem;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+#download-title {
+  margin: 0.15rem 0 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+
 progress {
   width: 100%;
-  height: 0.75rem;
+  height: 0.85rem;
   margin: 0.5rem 0;
   accent-color: var(--accent);
 }
 
 .numbers {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.85rem;
   font-variant-numeric: tabular-nums;
+  /* Wrapped, "00:28 left" should not be the one word left on a line. */
+  text-wrap: pretty;
 }
 
 .saved {
@@ -557,6 +585,11 @@ footer {
 
   .trail li + li::before {
     width: 0.5rem;
+  }
+
+  /* The one control that matters mid-download gets the whole width. */
+  #progress .actions button {
+    width: 100%;
   }
 }
 

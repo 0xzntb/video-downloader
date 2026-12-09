@@ -141,11 +141,21 @@ class FakeLookupProcess:
     def pid(self) -> int:
         return 4242
 
-    def communicate(self, timeout=None):
+    def communicate(self, input=None, timeout=None):
         if self.never_answers and timeout is not None:
             raise subprocess.TimeoutExpired(cmd=self.argv, timeout=timeout)
         self.finished = True
         return self.stdout, self.stderr
+
+    # ``subprocess.run`` drives its child through a context manager (Python
+    # 3.14), and on Windows stopping a look-up goes through ``subprocess.run``
+    # to call taskkill. A stand-in that cannot be entered breaks that call
+    # before the code under test runs.
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        return False
 
     def poll(self):
         return self.returncode if self.finished else None
@@ -945,6 +955,13 @@ needs_process_groups = pytest.mark.skipif(
     reason="signals a process group and reads /proc to check that it is gone",
 )
 
+#: The fallback when a group signal fails only exists where a group signal does:
+#: Windows stops a tree with taskkill, and has no ``os.killpg`` to patch.
+needs_killpg = pytest.mark.skipif(
+    not hasattr(os, "killpg"),
+    reason="Windows stops a process tree with taskkill, not a group signal",
+)
+
 
 def still_running(pid: int) -> bool:
     """True while that process is alive; a zombie counts as gone."""
@@ -1122,6 +1139,7 @@ def test_a_missing_taskkill_is_not_fatal(tmp_path, monkeypatch):
     job._signal_tree(types.SimpleNamespace(pid=4242), force=True)
 
 
+@needs_killpg
 def test_a_process_without_a_group_of_its_own_is_still_stopped(tmp_path, monkeypatch):
     stopped = []
 
@@ -1855,7 +1873,7 @@ def test_the_look_up_bound_follows_the_socket_wait(monkeypatch):
     """Giving up at 150 s while waiting 300 s a socket is two answers."""
 
     class Quiet(FakeLookupProcess):
-        def communicate(self, timeout=None):
+        def communicate(self, input=None, timeout=None):
             if timeout is None:
                 # The kill that ends a timed-out look-up collects it this way.
                 self.finished = True

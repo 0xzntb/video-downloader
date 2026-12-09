@@ -34,6 +34,7 @@ rather than as an instruction.
 from __future__ import annotations
 
 import contextlib
+import errno
 import math
 import os
 import shlex
@@ -104,6 +105,21 @@ _OWNER_ONLY = 0o700
 _OWNER_PRIVATE = 0o600
 
 
+#: What went wrong, in words short enough for the one line a screen has.
+#: Windows' own wording for some of these runs to fifty characters before the
+#: folder or the sentence around it is added, which is why the reason is picked
+#: by ``errno`` rather than copied from ``strerror``.
+_SHORT_REASONS = {
+    errno.EEXIST: "already there",
+    errno.EACCES: "permission denied",
+    errno.EPERM: "permission denied",
+    errno.ENOTDIR: "not a folder",
+    errno.ENOSPC: "no room left",
+    errno.EROFS: "read-only",
+    errno.ENAMETOOLONG: "path too long",
+}
+
+
 def _is_windows() -> bool:
     return sys.platform.startswith("win")
 
@@ -126,6 +142,9 @@ class FolderProblem:
     @property
     def reason(self) -> str:
         """"Permission denied", "Not a directory" — never an empty string."""
+        short = _SHORT_REASONS.get(self.error.errno or 0)
+        if short:
+            return short
         return (self.error.strerror or str(self.error) or "unknown error").strip()
 
     @property

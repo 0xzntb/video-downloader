@@ -163,6 +163,8 @@ function paintTrail() {
 
   startOverButton.hidden = at === 'link';
   startOverButton.disabled = running;
+  // Leaving the qualities would only hide the download, not stop it.
+  changeLinkButton.disabled = running;
   if (running) {
     startOverButton.title = 'Stop the download first';
   } else {
@@ -639,6 +641,13 @@ downloadButton.addEventListener('click', async () => {
     progressBox.hidden = false;
     progressBar.value = 0;
     numbers.textContent = 'Starting…';
+    // The panel opens below the quality list, which on a phone is past the
+    // fold. Bring the whole stage into view — Stop included — and leave a
+    // window that already shows it exactly where it is.
+    const panel = progressBox.getBoundingClientRect();
+    if (panel.top < 0 || panel.bottom > window.innerHeight) {
+      progressBox.scrollIntoView({ block: 'start', behavior: calm() });
+    }
     stopButton.disabled = false;
     clearStatus();
     paintTrail();

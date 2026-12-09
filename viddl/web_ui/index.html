@@ -125,9 +125,10 @@
         </div>
       </section>
 
-      <section id="progress" hidden>
+      <section id="progress" hidden aria-labelledby="downloading">
+        <p id="downloading" class="eyebrow">Downloading</p>
         <p id="download-title" class="meta"></p>
-        <progress id="bar" max="100" value="0"></progress>
+        <progress id="bar" max="100" value="0" aria-label="Progress"></progress>
         <p id="numbers" class="numbers" role="status" aria-live="polite"></p>
         <div class="actions">
           <button id="stop" type="button" class="quiet">Stop</button>
