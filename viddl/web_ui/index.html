@@ -5,17 +5,69 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
     <title>Viddl</title>
+    <script src="theme.js"></script>
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
-    <main>
-      <header>
+    <a class="skip" href="#main">Skip to the link box</a>
+
+    <header class="topbar">
+      <div class="bar">
         <h1>Viddl</h1>
-        <p class="lead">
-          Downloads run on this computer, with the same yt-dlp and ffmpeg the
-          terminal app uses.
-        </p>
-      </header>
+
+        <nav class="trail" aria-label="Download steps">
+          <ol>
+            <li>
+              <button
+                type="button"
+                class="step"
+                data-step="link"
+                aria-label="The link"
+                aria-current="step"
+              ><span class="step-name">Link</span></button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="step"
+                data-step="quality"
+                aria-label="The quality"
+                disabled
+              ><span class="step-name">Quality</span></button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="step"
+                data-step="saved"
+                aria-label="Saved"
+                disabled
+              ><span class="step-name">Saved</span></button>
+            </li>
+          </ol>
+        </nav>
+
+        <div class="bar-actions">
+          <button
+            id="theme"
+            type="button"
+            class="quiet small"
+            aria-label="Colour scheme: following the system"
+            title="Colour scheme: System"
+          ><span class="theme-word">Theme: </span><span id="theme-name">System</span></button>
+
+          <button id="start-over" type="button" class="quiet small" hidden>
+            Start over
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main">
+      <p class="lead">
+        Downloads run on this computer, with the same yt-dlp and ffmpeg the
+        terminal app uses.
+      </p>
 
       <form id="lookup" autocomplete="off">
         <label for="link">A video link, or a name to search for</label>
@@ -30,31 +82,74 @@
           />
           <button id="look-up" type="submit">Look up</button>
         </div>
+        <p class="hint"><kbd>/</kbd> jumps here &middot; <kbd>Esc</kbd> starts over</p>
       </form>
+
+      <details id="where" class="where">
+        <summary>
+          Save to <span id="folder-path" class="folder-path">the folder Viddl is set to use</span>
+        </summary>
+        <form id="folder" autocomplete="off">
+          <label for="folder-input">Folder for downloads</label>
+          <div class="row">
+            <input
+              id="folder-input"
+              name="folder"
+              type="text"
+              spellcheck="false"
+              placeholder="C:\Users\you\Videos"
+            />
+            <button id="folder-save" type="submit">Use it</button>
+          </div>
+          <p class="hint">
+            Remembered for next time, and used by the terminal app as well.
+          </p>
+          <p id="folder-status" class="hint" role="status" aria-live="polite"></p>
+        </form>
+      </details>
 
       <p id="status" class="status" role="status" aria-live="polite"></p>
 
-      <section id="video" hidden>
-        <h2 id="title"></h2>
+      <section id="video" hidden aria-labelledby="title">
+        <h2 id="title" tabindex="-1"></h2>
         <p id="meta" class="meta"></p>
         <p id="note" class="note" hidden></p>
         <fieldset id="options">
           <legend>Which quality?</legend>
         </fieldset>
-        <button id="download" type="button">Download</button>
+        <div class="actions">
+          <button id="download" type="button">Download</button>
+          <button id="change-link" type="button" class="quiet">
+            Look up another
+          </button>
+        </div>
       </section>
 
       <section id="progress" hidden>
         <p id="download-title" class="meta"></p>
         <progress id="bar" max="100" value="0"></progress>
         <p id="numbers" class="numbers" role="status" aria-live="polite"></p>
-        <button id="stop" type="button" class="quiet">Stop</button>
+        <div class="actions">
+          <button id="stop" type="button" class="quiet">Stop</button>
+        </div>
       </section>
 
       <section id="done" hidden>
         <p id="saved" class="saved"></p>
         <p id="saved-note" class="meta"></p>
-        <button id="again" type="button">Download another</button>
+        <div class="actions">
+          <button id="again" type="button">Download another</button>
+        </div>
+      </section>
+
+      <section id="history" hidden aria-labelledby="history-title">
+        <h2 id="history-title">Recent downloads</h2>
+        <p class="meta">
+          Newest first. Picking one looks its link up again; nothing downloads
+          until you choose a quality. <em>Copy path</em> puts the file's address
+          on the clipboard, ready to paste into a file manager or a terminal.
+        </p>
+        <ul id="history-list" class="history"></ul>
       </section>
 
       <footer>

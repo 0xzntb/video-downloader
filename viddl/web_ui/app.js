@@ -20,6 +20,7 @@ const meta = byId('meta');
 const note = byId('note');
 const options = byId('options');
 const downloadButton = byId('download');
+const changeLinkButton = byId('change-link');
 const progressBox = byId('progress');
 const progressBar = byId('bar');
 const downloadTitle = byId('download-title');
@@ -29,6 +30,18 @@ const doneBox = byId('done');
 const saved = byId('saved');
 const savedNote = byId('saved-note');
 const again = byId('again');
+const startOverButton = byId('start-over');
+const steps = Array.from(document.querySelectorAll('[data-step]'));
+const historyBox = byId('history');
+const historyList = byId('history-list');
+const whereBox = byId('where');
+const folderForm = byId('folder');
+const folderPath = byId('folder-path');
+const folderInput = byId('folder-input');
+const folderSave = byId('folder-save');
+const folderStatus = byId('folder-status');
+const themeButton = byId('theme');
+const themeName = byId('theme-name');
 
 let current = null;
 let jobId = null;
@@ -106,6 +119,268 @@ function clearStatus() {
   showStatus('', false);
 }
 
+/** Smooth movement, unless the person asked for less of it. */
+function calm() {
+  const reduced =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  return reduced ? 'auto' : 'smooth';
+}
+
+/* ------------------------------------------------------------------ */
+/* where you are, and how to get back                                 */
+/* ------------------------------------------------------------------ */
+
+const ORDER = ['link', 'quality', 'saved'];
+
+/**
+ * Keep the top bar honest about the flow.
+ *
+ * The page is one path — a link, a quality, a saved file — and this is the
+ * only thing that says which part of it is on screen. A step can be walked
+ * back to, except while a download is running: leaving that screen would not
+ * stop the download, it would only hide it.
+ */
+function paintTrail() {
+  const running = Boolean(jobId);
+  const at = !doneBox.hidden ? 'saved' : !video.hidden ? 'quality' : 'link';
+  const here = ORDER.indexOf(at);
+
+  steps.forEach((button) => {
+    const index = ORDER.indexOf(button.dataset.step);
+    if (index === here) {
+      button.setAttribute('aria-current', 'step');
+    } else {
+      button.removeAttribute('aria-current');
+    }
+    button.dataset.done = index < here ? 'true' : 'false';
+    button.disabled =
+      index === here ||
+      running ||
+      (index === 1 && video.hidden) ||
+      (index === 2 && doneBox.hidden);
+  });
+
+  startOverButton.hidden = at === 'link';
+  startOverButton.disabled = running;
+  if (running) {
+    startOverButton.title = 'Stop the download first';
+  } else {
+    startOverButton.removeAttribute('title');
+  }
+}
+
+/** Empty the page of the last attempt and put the cursor back in the box. */
+function startOver() {
+  if (jobId) {
+    showStatus('Stop the download first, then start over.', true);
+    return;
+  }
+  reset();
+  link.value = '';
+  link.focus();
+  window.scrollTo({ top: 0, behavior: calm() });
+}
+
+/* ------------------------------------------------------------------ */
+/* where the next file goes                                           */
+/* ------------------------------------------------------------------ */
+
+function paintFolder(path) {
+  folderPath.textContent = path;
+  folderPath.title = path;
+  if (document.activeElement !== folderInput) {
+    folderInput.value = path;
+  }
+}
+
+async function loadFolder() {
+  try {
+    const answer = await load('api/folder');
+    if (typeof answer.path === 'string') {
+      paintFolder(answer.path);
+    }
+  } catch (error) {
+    // The page still downloads to whatever the app was started with; the
+    // summary just keeps saying it does not know.
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* what was saved before                                              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Put text on the clipboard.
+ *
+ * The page is served from 127.0.0.1, which browsers treat as a secure
+ * context, so the clipboard API is there in every browser this page
+ * supports. Selecting a temporary textarea is the fallback for one that is
+ * not: a path somebody can paste is the whole point of the button.
+ */
+async function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const helper = document.createElement('textarea');
+  helper.value = text;
+  helper.setAttribute('readonly', '');
+  helper.className = 'offscreen';
+  document.body.append(helper);
+  helper.select();
+  const copied = document.execCommand('copy');
+  helper.remove();
+  if (!copied) {
+    throw new Error('could not copy');
+  }
+}
+
+/** Copy one row's path, and say where the click happened that it worked. */
+async function copyPath(button, text) {
+  const label = button.textContent;
+  try {
+    await copyText(text);
+    button.textContent = 'Copied';
+    showStatus('Copied the path.', false);
+  } catch (error) {
+    button.textContent = 'Not copied';
+    showStatus('The path could not be copied. Select it in the row instead.', true);
+  }
+  button.disabled = true;
+  window.setTimeout(() => {
+    button.textContent = label;
+    button.disabled = false;
+  }, 1500);
+}
+
+/**
+ * One row of the recent list: open its link, or copy where the file is.
+ *
+ * Picking a row does what the terminal's Recent screen does with Enter: the
+ * link goes back in the box and its qualities are asked for. Nothing here
+ * downloads by itself — a link arriving from anywhere gets looked at first.
+ * Copying is a button of its own, beside the row rather than inside it: a
+ * nested button is not something HTML has, and copying a path should not
+ * start a look-up.
+ */
+function historyRow(item) {
+  const row = document.createElement('li');
+  row.className = 'history-item';
+
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'history-open';
+
+  const name = document.createElement('span');
+  name.className = 'history-name';
+  name.textContent = item.title || item.name || 'Untitled';
+
+  const bits = [];
+  if (item.sizeText && item.sizeText !== '?') {
+    bits.push(item.sizeText);
+  }
+  if (item.whenText) {
+    bits.push(item.whenText);
+  }
+  if (item.missing) {
+    bits.push('file is gone');
+  }
+
+  button.append(name);
+
+  if (bits.length) {
+    const metaLine = document.createElement('span');
+    metaLine.className = 'history-meta';
+    metaLine.textContent = bits.join(' · ');
+    button.append(metaLine);
+  }
+
+  if (item.path) {
+    const where = document.createElement('span');
+    where.className = 'history-path';
+    where.textContent = item.path;
+    button.append(where);
+  }
+
+  if (item.missing) {
+    row.classList.add('missing');
+  }
+
+  if (item.url) {
+    button.addEventListener('click', () => {
+      link.value = item.url;
+      form.requestSubmit();
+    });
+  } else {
+    button.disabled = true;
+    button.title = 'This row has no link to look up.';
+  }
+
+  row.append(button);
+
+  if (item.path) {
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'history-copy';
+    copy.textContent = 'Copy path';
+    copy.title = item.path;
+    copy.setAttribute(
+      'aria-label',
+      'Copy the path to ' + (item.name || item.title || 'this download')
+    );
+    copy.addEventListener('click', () => copyPath(copy, item.path));
+    row.append(copy);
+  }
+
+  return row;
+}
+
+function showHistory(items) {
+  const rows = items.slice(0, 8).map(historyRow);
+  historyList.replaceChildren(...rows);
+  historyBox.hidden = rows.length === 0;
+}
+
+async function loadHistory() {
+  try {
+    const answer = await load('api/history');
+    showHistory(Array.isArray(answer.entries) ? answer.entries : []);
+  } catch (error) {
+    // A list that cannot be read is not a reason to stop downloading.
+    showHistory([]);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* light or dark                                                      */
+/* ------------------------------------------------------------------ */
+
+const THEMES = ['system', 'light', 'dark'];
+const THEME_KEY = 'viddl-theme';
+let theme = 'system';
+
+function savedTheme() {
+  try {
+    const value = window.localStorage.getItem(THEME_KEY);
+    return THEMES.includes(value) ? value : 'system';
+  } catch (error) {
+    return 'system';
+  }
+}
+
+function paintTheme() {
+  if (theme === 'system') {
+    document.documentElement.removeAttribute('data-theme');
+  } else {
+    document.documentElement.setAttribute('data-theme', theme);
+  }
+  const label = theme === 'system' ? 'System' : theme === 'light' ? 'Light' : 'Dark';
+  themeName.textContent = label;
+  themeButton.title = 'Colour scheme: ' + (theme === 'system' ? 'following the system' : label.toLowerCase());
+  themeButton.setAttribute('aria-label', themeButton.title + '. Change it.');
+}
+
 /* ------------------------------------------------------------------ */
 /* the three screens                                                  */
 /* ------------------------------------------------------------------ */
@@ -127,6 +402,7 @@ function reset() {
   downloadButton.disabled = false;
   stopButton.disabled = false;
   clearStatus();
+  paintTrail();
 }
 
 function showVideo(found) {
@@ -194,9 +470,12 @@ function showVideo(found) {
 
   video.hidden = false;
   downloadButton.disabled = none;
-  if (!none) {
-    downloadButton.focus();
-  }
+  paintTrail();
+  // "Looking up…" has been answered: the result is right here.
+  clearStatus();
+  // The heading, rather than the Download button: the first thing worth
+  // hearing after a look-up is what was found, not what to press next.
+  title.focus();
 }
 
 function paint(state) {
@@ -232,6 +511,9 @@ function paint(state) {
 function finish(state) {
   stopPolling();
   jobId = null;
+  // A finished download is a new row in the list, whether it worked or not:
+  // the page reads it again rather than trying to guess what changed.
+  loadHistory();
 
   const kept = state.path;
   if (state.state === 'done' || (state.state === 'stopped' && kept)) {
@@ -250,12 +532,17 @@ function finish(state) {
     }
     savedNote.textContent = bits.join(' · ');
     savedNote.hidden = bits.length === 0;
+    // The qualities stay live: going back to the Quality step to take the
+    // same video in another size is a reasonable next move, not a dead end.
+    downloadButton.disabled = false;
+    paintTrail();
     again.focus();
     return;
   }
 
   progressBox.hidden = true;
   downloadButton.disabled = false;
+  paintTrail();
 
   if (state.state === 'stopped') {
     showStatus(
@@ -354,6 +641,7 @@ downloadButton.addEventListener('click', async () => {
     numbers.textContent = 'Starting…';
     stopButton.disabled = false;
     clearStatus();
+    paintTrail();
     poll();
   } catch (error) {
     downloadButton.disabled = false;
@@ -374,8 +662,112 @@ stopButton.addEventListener('click', async () => {
   }
 });
 
-again.addEventListener('click', () => {
-  reset();
-  link.value = '';
-  link.focus();
+again.addEventListener('click', startOver);
+changeLinkButton.addEventListener('click', startOver);
+startOverButton.addEventListener('click', startOver);
+
+folderForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const text = folderInput.value.trim();
+  if (!text) {
+    folderStatus.textContent = 'Type the full path of a folder.';
+    folderStatus.classList.add('error');
+    folderInput.focus();
+    return;
+  }
+  folderSave.disabled = true;
+  folderStatus.textContent = 'Checking…';
+  folderStatus.classList.remove('error');
+  try {
+    const answer = await post('api/folder', { path: text });
+    paintFolder(answer.path);
+    whereBox.open = false;
+    showStatus(
+      answer.remembered === false
+        ? 'Downloads will be saved to ' + answer.path + ' for now; Viddl could not remember it.'
+        : 'Downloads will be saved to ' + answer.path + ', and remembered for next time.',
+      false
+    );
+  } catch (error) {
+    folderStatus.textContent = error.message;
+    folderStatus.classList.add('error');
+  } finally {
+    folderSave.disabled = false;
+  }
 });
+
+whereBox.addEventListener('toggle', () => {
+  if (whereBox.open) {
+    folderStatus.textContent = '';
+    folderStatus.classList.remove('error');
+  }
+});
+
+themeButton.addEventListener('click', () => {
+  // System comes first: it is the page's own default, and the only setting
+  // that keeps following the computer rather than pinning an answer.
+  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+  paintTheme();
+  try {
+    window.localStorage.setItem(THEME_KEY, theme);
+  } catch (error) {
+    // No storage: the choice lasts this visit, which is still an improvement.
+  }
+});
+
+/* The step trail: back to the box, or back to what is already on the page. */
+steps.forEach((button) => {
+  button.addEventListener('click', () => {
+    const name = button.dataset.step;
+    if (name === 'link') {
+      startOver();
+      return;
+    }
+    if (name === 'quality' && !video.hidden) {
+      video.scrollIntoView({ block: 'start', behavior: calm() });
+      downloadButton.focus({ preventScroll: true });
+      return;
+    }
+    if (name === 'saved' && !doneBox.hidden) {
+      doneBox.scrollIntoView({ block: 'start', behavior: calm() });
+      again.focus({ preventScroll: true });
+    }
+  });
+});
+
+/* Keyboard: "/" goes to the box from anywhere, Esc backs out one step. */
+document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+  const target = event.target;
+  const typing =
+    Boolean(target) &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.isContentEditable === true);
+
+  if (event.key === '/' && !typing) {
+    event.preventDefault();
+    link.focus();
+    link.select();
+    return;
+  }
+
+  if (event.key !== 'Escape') {
+    return;
+  }
+  if (typing && link.value) {
+    link.value = '';
+    return;
+  }
+  if (!jobId) {
+    event.preventDefault();
+    startOver();
+  }
+});
+
+theme = savedTheme();
+paintTheme();
+loadFolder();
+loadHistory();

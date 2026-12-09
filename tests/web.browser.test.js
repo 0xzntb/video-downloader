@@ -1,0 +1,265 @@
+/**
+ * The `--web` page in a real browser (F16).
+ *
+ * `test_web.py` drives the server over HTTP, which proves what it answers but
+ * not what a click does. This file serves the page's own files over loopback
+ * with the three calls the row makes answered from fixtures, loads that in
+ * Chromium, and clicks what a person would: a recent-download row, and its
+ * *Copy path* button.
+ *
+ * Run with:
+ *
+ *     npm install
+ *     npx playwright install chromium
+ *     node --test tests/web.browser.test.js
+ *
+ * Nothing here touches yt-dlp, the network, or the real settings file: the
+ * fixture server answers `api/history`, `api/folder` and `api/lookup` itself.
+ */
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+
+const { chromium } = require('playwright');
+
+const PAGE = path.join(__dirname, '..', 'viddl', 'web_ui');
+const SAVED_URL = 'https://www.youtube.com/watch?v=abc123';
+const SAVED_PATH = 'C:\\Users\\you\\Downloads\\Killing Time [abc123].mp4';
+const CHOSEN_FOLDER = 'D:\\Videos\\Kept Here';
+
+const FILES = {
+  '/': 'index.html',
+  '/index.html': 'index.html',
+  '/app.js': 'app.js',
+  '/theme.js': 'theme.js',
+  '/app.css': 'app.css',
+};
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+};
+
+//: The shape `WebApp.recent_downloads` answers with, with one row to click.
+const HISTORY = {
+  entries: [
+    {
+      title: 'Killing Time',
+      name: 'Killing Time [abc123].mp4',
+      path: SAVED_PATH,
+      url: SAVED_URL,
+      size: 4096,
+      sizeText: '4.1 KB',
+      when: 1,
+      whenText: 'just now',
+      missing: false,
+    },
+  ],
+};
+
+//: What `api/lookup` answers for that row's link.
+const FOUND = {
+  url: SAVED_URL,
+  title: 'Killing Time',
+  uploader: 'Some Channel',
+  duration: 213,
+  live: false,
+  playlist: null,
+  note: '',
+  options: [
+    {
+      key: '137+140',
+      label: '1080p',
+      sizeText: '149 MB',
+      kind: 'video',
+      detail: 'mp4',
+    },
+    {
+      key: 'original',
+      label: 'Audio only - M4A',
+      sizeText: '4.1 MB',
+      kind: 'audio',
+      detail: '',
+    },
+  ],
+};
+
+function answer(response, status, body, type = 'application/json; charset=utf-8') {
+  response.writeHead(status, {
+    'Content-Type': type,
+    'Content-Length': Buffer.byteLength(body),
+    'Cache-Control': 'no-store',
+  });
+  response.end(body);
+}
+
+function readBody(request, then) {
+  let raw = '';
+  request.on('data', (chunk) => {
+    raw += chunk;
+  });
+  request.on('end', () => {
+    then(JSON.parse(raw || '{}'));
+  });
+}
+
+/**
+ * Serve the real page files and a canned API on loopback.
+ *
+ * `looked` is what the page asked the server to look up, so the test can say
+ * the click sent the row's link rather than merely that something rendered.
+ */
+function serve() {
+  const looked = [];
+  let folder = 'C:\\Users\\you\\Downloads';
+  const server = http.createServer((request, response) => {
+    const address = request.url.split('?')[0];
+    if (request.method === 'GET' && FILES[address]) {
+      const file = path.join(PAGE, FILES[address]);
+      const body = fs.readFileSync(file);
+      return answer(response, 200, body, TYPES[path.extname(file)]);
+    }
+    if (request.method === 'GET' && address === '/api/history') {
+      return answer(response, 200, JSON.stringify(HISTORY));
+    }
+    if (request.method === 'GET' && address === '/api/folder') {
+      return answer(response, 200, JSON.stringify({ path: folder }));
+    }
+    if (request.method === 'POST' && address === '/api/folder') {
+      return readBody(request, (body) => {
+        folder = body.path;
+        answer(response, 200, JSON.stringify({ path: folder, remembered: true }));
+      });
+    }
+    if (request.method === 'POST' && address === '/api/lookup') {
+      return readBody(request, (body) => {
+        looked.push(body.url);
+        answer(response, 200, JSON.stringify(FOUND));
+      });
+    }
+    return answer(response, 404, JSON.stringify({ error: { message: 'Not found.' } }));
+  });
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve({
+        url: `http://127.0.0.1:${server.address().port}/`,
+        looked,
+        close: () => new Promise((done) => server.close(done)),
+      });
+    });
+  });
+}
+
+/** Open the page and wait for the history list to have arrived. */
+async function open(site, options = {}) {
+  const browser = await chromium.launch({
+    // The same full Chromium build the extension tests use. `--with-deps
+    // chromium` installs it; the default headless shell would do for this page,
+    // but one browser for both files is one fewer thing to get wrong.
+    channel: 'chromium',
+    headless: !process.env.VIDDL_BROWSER_HEADED,
+  });
+  const context = await browser.newContext();
+  if (options.clipboard) {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
+      origin: new URL(site.url).origin,
+    });
+  }
+  const page = await context.newPage();
+  await page.goto(site.url);
+  await page
+    .locator('#history-list .history-open')
+    .first()
+    .waitFor({ state: 'visible', timeout: 20000 });
+  return { browser, page };
+}
+
+test('clicking a recent download opens its qualities', async () => {
+  const site = await serve();
+  const { browser, page } = await open(site);
+  try {
+    const row = page.locator('#history-list .history-open').first();
+    assert.match(await row.textContent(), /Killing Time/);
+
+    await row.click();
+
+    // The qualities screen, with the row's link looked up — not downloaded.
+    await page.locator('#video').waitFor({ state: 'visible', timeout: 20000 });
+    assert.strictEqual(await page.locator('#title').textContent(), 'Killing Time');
+    assert.strictEqual(await page.locator('#link').inputValue(), SAVED_URL);
+    assert.strictEqual(
+      await page.locator('#options input[name="option"]').count(),
+      2,
+      'both rows the look-up offered are on screen'
+    );
+    assert.deepStrictEqual(site.looked, [SAVED_URL]);
+    // And the trail says where the click went.
+    assert.strictEqual(
+      await page.locator('[data-step="quality"]').getAttribute('aria-current'),
+      'step'
+    );
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});
+
+test('a chosen folder is the folder the page starts on after a reload', async () => {
+  const site = await serve();
+  const { browser, page } = await open(site);
+  try {
+    // Choose a folder the way a person does: open "Save to", type, submit.
+    await page.locator('#where summary').click();
+    await page.fill('#folder-input', CHOSEN_FOLDER);
+    await page.click('#folder-save');
+    await page.waitForFunction(
+      (wanted) => document.querySelector('#folder-path').textContent === wanted,
+      CHOSEN_FOLDER,
+      { timeout: 5000 }
+    );
+
+    // A reload is a new page: nothing of the old one is left to ask.
+    await page.reload();
+    await page
+      .locator('#history-list .history-open')
+      .first()
+      .waitFor({ state: 'visible', timeout: 20000 });
+    await page.waitForFunction(
+      (wanted) => document.querySelector('#folder-path').textContent === wanted,
+      CHOSEN_FOLDER,
+      { timeout: 5000 }
+    );
+    // Both the summary a reader sees and the box it would be edited in.
+    assert.strictEqual(await page.locator('#folder-input').inputValue(), CHOSEN_FOLDER);
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});
+
+test('copy path puts the saved file on the clipboard', async () => {
+  const site = await serve();
+  const { browser, page } = await open(site, { clipboard: true });
+  try {
+    const copy = page.locator('#history-list .history-copy').first();
+    assert.strictEqual(await copy.textContent(), 'Copy path');
+    await copy.click();
+
+    await page.waitForFunction(
+      () =>
+        document.querySelector('#history-list .history-copy').textContent === 'Copied',
+      undefined,
+      { timeout: 5000 }
+    );
+    assert.strictEqual(await page.evaluate(() => navigator.clipboard.readText()), SAVED_PATH);
+    // The button said so where it was clicked, not only in the clipboard.
+    assert.match(await page.locator('#status').textContent(), /Copied the path/);
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});

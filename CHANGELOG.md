@@ -63,6 +63,14 @@ next one — so a reader can always tell what they have from what they do not.
 - **`viddl --web`**: a local page, bound to `127.0.0.1`, behind a random token
   that is compared with `compare_digest`, refusing foreign `Origin`s and any
   `Host` but loopback. A convenience for a browser tab, not a service.
+- **A `--web` page you can find your way around.** A step trail at the top says
+  where you are and takes you back to an earlier step, *Start over* is always one
+  click away, and `/` jumps to the link box while `Esc` backs out. The recent
+  list the app's *Recent* screen shows appears under the form — picking a row
+  looks its link up again rather than downloading it, and *Copy path* puts the
+  file's address on the clipboard — the save folder can be changed and is
+  remembered in the settings file, and the page follows the system's light or
+  dark scheme until one is pinned.
 - **A scriptable path.** `--plain` prints line-by-line progress with no
   full-screen drawing, `--yes` takes the best row without asking, and `--json`
   answers in a shape another program can read. Accents are folded to ASCII so a

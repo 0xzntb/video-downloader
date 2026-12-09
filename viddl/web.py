@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple, cast
 from urllib.parse import urlsplit
 
-from . import appdata, search
+from . import appdata, config, history, search
 from .download import DownloadCancelled, DownloadJob, Progress, probe_video
 from .engine import Engine, ToolError
 from .extras import Extras
@@ -60,6 +60,7 @@ CSP = (
 _ASSETS = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "theme.js": "text/javascript; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
 }
 
@@ -67,6 +68,11 @@ _ASSETS = {
 #: recent window is enough — a page left open all day must not hold every
 #: progress snapshot, path and error it ever produced.
 MAX_JOBS = 50
+
+#: How many rows of the recent list the page shows (F6). The terminal's
+#: Recent screen keeps fifty behind a scroll bar; a page has the whole flow
+#: above it and only wants a glance's worth.
+HISTORY_ON_PAGE = 8
 
 
 class Refused(Exception):
@@ -95,6 +101,22 @@ def _asset(name: str) -> Optional[bytes]:
 
 def _json(payload: Any) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+
+def _remember_folder(path: Path) -> bool:
+    """Store a chosen folder in the settings file, or say it did not stick.
+
+    It is the same ``download-dir`` that ``viddl --set download-dir`` writes
+    (F13), so the terminal app starts in that folder too: the page is a second
+    front door to the same downloads, not a setting of its own. A file that
+    cannot be written is not a reason to refuse a folder that exists — the
+    page saves there for this visit, and the page says the choice was not kept.
+    """
+    try:
+        config.set_value("download-dir", str(path))
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 @dataclass
@@ -129,6 +151,8 @@ class WebApp:
         network: Optional[NetworkOptions] = None,
         live_from_start: bool = False,
         downloads_dir: Optional[Callable[[], Path]] = None,
+        recent: Callable[[], List[history.Entry]] = history.entries,
+        remember: Callable[[Path], bool] = _remember_folder,
         probe: Callable[..., MediaInfo] = probe_video,
         make_job: Callable[..., DownloadJob] = DownloadJob,
     ) -> None:
@@ -144,6 +168,12 @@ class WebApp:
         self.network = network or NetworkOptions()
         self.live_from_start = bool(live_from_start)
         self.downloads_dir = downloads_dir or appdata.downloads_dir
+        self._recent = recent
+        self._remember = remember
+        #: Where this page saves, once somebody has said. ``None`` is the
+        #: folder the app was started with. A choice made here is written to
+        #: the settings file as well, so the next run starts on it too.
+        self._folder: Optional[Path] = None
         self._probe = probe
         self._make_job = make_job
         self._jobs: Dict[str, _Job] = {}
@@ -222,7 +252,7 @@ class WebApp:
             self.engine,
             resolved,
             option,
-            self.downloads_dir(),
+            self.folder(),
             on_progress=on_progress,
             cookies=self.cookies,
             extras=self.extras,
@@ -297,6 +327,80 @@ class WebApp:
             record.error = error
             record.already_had = bool(getattr(record.job, "already_had", False))
             record.attachments = [Path(item) for item in getattr(record.job, "attachments", [])]
+
+    def recent_downloads(self) -> Dict[str, Any]:
+        """What Viddl has saved lately, in the shape the page renders (F6).
+
+        The same file the terminal's Recent screen reads. A row keeps its
+        place after the file has gone and says so, because hiding it would be
+        a second surprise on top of the missing file.
+        """
+        return {
+            "entries": [
+                {
+                    "title": entry.title or entry.path.name,
+                    "name": entry.path.name,
+                    "path": str(entry.path),
+                    "url": entry.url,
+                    "size": entry.size,
+                    "sizeText": entry.size_text,
+                    "when": entry.when,
+                    "whenText": entry.when_text,
+                    "missing": entry.missing,
+                }
+                for entry in list(self._recent())[:HISTORY_ON_PAGE]
+            ]
+        }
+
+    # -- where the next download goes ---------------------------------------
+    def folder(self) -> Path:
+        """The folder the next download is written into.
+
+        A folder chosen on this page wins for this visit; after a restart the
+        settings file answers, through :func:`appdata.downloads_dir`.
+        """
+        return self._folder or self.downloads_dir()
+
+    def set_folder(self, text: str) -> Dict[str, Any]:
+        """Point this page's downloads at a folder, and remember the choice.
+
+        The browser cannot browse this computer, so the page asks for a path
+        and this is the check: absolute, already a folder. Making directories
+        is a power the page does not need — the terminal and the user's own
+        file manager can do that, and a typo then costs a message rather than
+        a tree of folders nobody asked for. The choice is written to the
+        settings file (see :func:`_remember_folder`), so a restart does not
+        ask again.
+        """
+        raw = str(text or "").strip().strip('"').strip("'")
+        if not raw:
+            raise Refused(
+                "No folder was given.",
+                "Type the full path of a folder that exists.",
+            )
+        try:
+            chosen = Path(raw).expanduser()
+        except (OSError, RuntimeError, ValueError):
+            raise Refused(
+                "That is not a folder.",
+                "Type the full path of a folder that exists.",
+            ) from None
+        if not chosen.is_absolute():
+            raise Refused(
+                "That is a relative path.",
+                "Give the whole path, starting from the drive or from ~.",
+            )
+        try:
+            there = chosen.is_dir()
+        except OSError:  # pragma: no cover - an unreadable path is not a folder
+            there = False
+        if not there:
+            raise Refused(
+                f"There is no folder at {chosen}.",
+                "Make it first, or choose one that already exists.",
+            )
+        self._folder = chosen
+        return {"path": str(chosen), "remembered": bool(self._remember(chosen))}
 
     def snapshot(self, job_id: str) -> Dict[str, Any]:
         """Where a download is now, as one object."""
@@ -455,6 +559,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._asset("index.html")
         if len(rest) == 1 and rest[0] in _ASSETS:
             return self._asset(rest[0])
+        if rest == ["api", "folder"]:
+            return self._answer(lambda: {"path": str(app.folder())})
+        if rest == ["api", "history"]:
+            return self._answer(app.recent_downloads)
         if len(rest) == 3 and rest[:2] == ["api", "jobs"]:
             return self._answer(lambda: app.snapshot(rest[2]))
         return self._not_found()
@@ -470,6 +578,8 @@ class _Handler(BaseHTTPRequestHandler):
             return  # _read_json has already answered
         if rest == ["api", "lookup"]:
             return self._answer(lambda: app.lookup(str(body.get("url") or "")))
+        if rest == ["api", "folder"]:
+            return self._answer(lambda: app.set_folder(str(body.get("path") or "")))
         if rest == ["api", "download"]:
             return self._answer(
                 lambda: app.start(str(body.get("url") or ""), str(body.get("option") or "")),
@@ -610,6 +720,8 @@ def build_server(
     network: Optional[NetworkOptions] = None,
     live_from_start: bool = False,
     downloads_dir: Optional[Callable[[], Path]] = None,
+    recent: Callable[[], List[history.Entry]] = history.entries,
+    remember: Callable[[Path], bool] = _remember_folder,
     probe: Callable[..., MediaInfo] = probe_video,
     make_job: Callable[..., DownloadJob] = DownloadJob,
 ) -> Tuple[_Server, str]:
@@ -628,6 +740,8 @@ def build_server(
         network=network,
         live_from_start=live_from_start,
         downloads_dir=downloads_dir,
+        recent=recent,
+        remember=remember,
         probe=probe,
         make_job=make_job,
     )

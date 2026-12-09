@@ -194,9 +194,11 @@ jobs:
   # E8: the extension in a real browser. Node and Playwright only — the app is not
   # involved, and neither is Python. The other jobs read the extension's files and
   # its logic with the browser stubbed out; this one clicks the popup and the
-  # button on a watch page and reads the viddl:// link that comes out.
+  # button on a watch page and reads the viddl:// link that comes out. The same
+  # browser loads the --web page, served from the page's own files with a canned
+  # API, and clicks a recent-download row to see its qualities open.
   extension:
-    name: The extension in a real browser
+    name: The extension and the page in a real browser
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -216,7 +218,7 @@ jobs:
       - name: Run the browser tests
         run: |
           set -o pipefail
-          node --test --test-reporter=tap tests/extension.browser.test.js | tee browser-output.txt
+          node --test --test-reporter=tap tests/extension.browser.test.js tests/web.browser.test.js | tee browser-output.txt
           # A run that exercised nothing is not a green run.
           grep -qE "^# pass [1-9]" browser-output.txt
 

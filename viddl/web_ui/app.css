@@ -1,3 +1,10 @@
+/*
+ * Viddl — the page's one stylesheet.
+ *
+ * Two palettes and a rule: the system's choice decides, and the switch in the
+ * top bar only overrides it when somebody pins one. The attribute is set in the
+ * head (theme.js), so a pinned scheme never flashes the other one first.
+ */
 :root {
   color-scheme: light dark;
   --page: #ffffff;
@@ -8,10 +15,13 @@
   --accent-ink: #ffffff;
   --panel: #f6f6f8;
   --error: #b3261e;
+  --bar: rgba(255, 255, 255, 0.88);
+  --shadow: 0 1px 3px rgba(16, 16, 24, 0.08);
 }
 
+/* The system setting, unless the switch pinned the light one. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --page: #16161a;
     --ink: #ececf1;
     --muted: #a0a0ad;
@@ -20,16 +30,45 @@
     --accent-ink: #10131c;
     --panel: #1e1e24;
     --error: #ff9a8f;
+    --bar: rgba(22, 22, 26, 0.88);
+    --shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #16161a;
+  --ink: #ececf1;
+  --muted: #a0a0ad;
+  --line: #35353d;
+  --accent: #8ab0ff;
+  --accent-ink: #10131c;
+  --panel: #1e1e24;
+  --error: #ff9a8f;
+  --bar: rgba(22, 22, 26, 0.88);
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
 body {
   margin: 0;
-  padding: 2.5rem 1.25rem 3rem;
   background: var(--page);
   color: var(--ink);
   font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -38,28 +77,171 @@ body {
 main {
   max-width: 40rem;
   margin: 0 auto;
+  padding: 1.75rem 1.25rem 3rem;
 }
 
 h1 {
-  margin: 0 0 0.25rem;
-  font-size: 1.75rem;
+  margin: 0;
+  font-size: 1.1rem;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 h2 {
   margin: 1.5rem 0 0.25rem;
   font-size: 1.15rem;
+  /* A video title is not under our control: one long word must not widen
+     the page on a phone. */
+  overflow-wrap: anywhere;
+}
+
+h2:focus {
+  outline: none;
+}
+
+/* The way back to the top of the page, for keyboard users. */
+.skip {
+  position: absolute;
+  top: -3rem;
+  left: 0.75rem;
+  z-index: 30;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip:focus {
+  top: 0.75rem;
+}
+
+/* Everything that says where you are, always in reach. */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--line);
+  background: var(--bar);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 0.55rem 1.25rem;
+}
+
+.bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.trail ol {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.trail li {
+  display: flex;
+  align-items: center;
+  counter-increment: step;
+}
+
+.trail li + li::before {
+  content: "";
+  width: 0.85rem;
+  height: 1px;
+  background: var(--line);
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 0;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.step::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.step:not(:disabled):hover {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.step[aria-current="step"] {
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.step[aria-current="step"]::before {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.step[data-done="true"]::before {
+  content: "✓";
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.step:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The step you are on is never the dim one. */
+.step[aria-current="step"]:disabled {
+  opacity: 1;
 }
 
 .lead,
 .meta,
 .numbers,
+.hint,
 footer p {
   color: var(--muted);
 }
 
+.meta {
+  overflow-wrap: anywhere;
+}
+
 .lead {
-  margin: 0 0 1.75rem;
+  margin: 0 0 1.5rem;
 }
 
 label {
@@ -71,6 +253,12 @@ label {
 .row {
   display: flex;
   gap: 0.5rem;
+}
+
+/* The field gives way on a narrow screen; the button keeps its own words. */
+.row button {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 input[type="text"] {
@@ -86,12 +274,14 @@ input[type="text"] {
 
 input[type="text"]:focus-visible,
 button:focus-visible,
+.skip:focus-visible,
 input[type="radio"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 button {
+  min-height: 2.5rem;
   padding: 0.6rem 1rem;
   border: 1px solid transparent;
   border-radius: 0.5rem;
@@ -108,9 +298,73 @@ button.quiet {
   color: var(--ink);
 }
 
+button.small {
+  min-height: 2rem;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+}
+
 button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.hint {
+  margin: 0.5rem 0 0;
+  font-size: 0.85rem;
+}
+
+kbd {
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 0.3rem;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+/* Where the next file goes, folded away until somebody wants it. */
+.where {
+  margin: 0.4rem 0 0.75rem;
+}
+
+.where summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.where summary:hover {
+  color: var(--ink);
+}
+
+.where .folder-path {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: nowrap;
+}
+
+.where form {
+  margin-top: 0.75rem;
+}
+
+.hint.error {
+  color: var(--error);
+  font-weight: 600;
 }
 
 .status {
@@ -132,6 +386,11 @@ button:disabled {
   color: var(--muted);
 }
 
+/* The sticky bar must not sit on top of a section it is scrolled to. */
+section {
+  scroll-margin-top: 5.5rem;
+}
+
 fieldset {
   margin: 0.75rem 0 1rem;
   padding: 0;
@@ -150,6 +409,7 @@ legend {
   gap: 0.55rem;
   padding: 0.45rem 0.5rem;
   border-radius: 0.4rem;
+  cursor: pointer;
 }
 
 .option:hover {
@@ -163,6 +423,8 @@ legend {
 .option .detail {
   color: var(--muted);
   font-size: 0.9rem;
+  /* "149.3 MB · mp4" is a size, not two lines: the label gives way instead. */
+  white-space: nowrap;
 }
 
 progress {
@@ -179,7 +441,105 @@ progress {
 
 .saved {
   font-weight: 600;
-  word-break: break-all;
+  /* Break between words first: a path is long but it is not one long word. */
+  overflow-wrap: anywhere;
+}
+
+/* What Viddl saved before: the same rows the terminal's Recent screen shows. */
+.history {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The row is the frame: the title opens the link, the button beside it copies
+   the path. Two buttons cannot be nested, so they sit side by side. */
+.history-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.25rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  color: var(--ink);
+}
+
+.history-item:hover {
+  border-color: var(--line);
+  background: var(--panel);
+}
+
+.history-open {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+  min-height: 0;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-open:disabled {
+  cursor: default;
+}
+
+.history-copy {
+  margin: 0.45rem 0.45rem 0.45rem 0;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.history-copy:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.history-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.history-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-path {
+  color: var(--muted);
+  font-size: 0.78rem;
+  /* Break at separators and spaces first; only split a word when a single
+     segment is wider than the space the copy button leaves. */
+  overflow-wrap: break-word;
+}
+
+.history-item.missing .history-name {
+  color: var(--muted);
+}
+
+/* The copy fallback's textarea has to be selectable, and never seen. */
+.offscreen {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
 }
 
 footer {
@@ -187,6 +547,17 @@ footer {
   padding-top: 1rem;
   border-top: 1px solid var(--line);
   font-size: 0.85rem;
+}
+
+@media (max-width: 26rem) {
+  .bar {
+    gap: 0.3rem 0.5rem;
+    padding-block: 0.5rem;
+  }
+
+  .trail li + li::before {
+    width: 0.5rem;
+  }
 }
 
 [hidden] {

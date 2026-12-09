@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from viddl import web
+from viddl import appdata, config, history, web
 from viddl.cli import main
 from viddl.download import DownloadCancelled, Progress
 from viddl.engine import ToolError
@@ -278,7 +278,7 @@ def test_two_pages_do_not_share_a_token():
 def test_a_request_without_the_token_is_not_answered(out_dir):
     probe = FakeProbe()
     with serving(probe=probe, make_job=FakeJob, downloads_dir=lambda: out_dir) as (_, client):
-        for path in ("/", "/app.js", "/api/lookup"):
+        for path in ("/", "/app.js", "/api/lookup", "/api/history", "/api/folder"):
             answer = client.get(path)
             assert answer.status == 404, path
             assert answer.json()["error"]["message"] == "Not found."
@@ -333,6 +333,114 @@ def test_only_the_page_itself_is_served(out_dir):
         assert client.get(f"{client.root}/../secret").status == 404
 
 
+def test_the_page_can_say_what_was_saved_before(out_dir):
+    """The recent list (F6) is the file the terminal's Recent screen reads."""
+    kept = out_dir / "Killing Time [abc123].mp4"
+    kept.write_bytes(b"x" * 2048)
+    entry = history.Entry(
+        path=kept, title="Killing Time", url=URL, size=2048, when=time.time()
+    )
+    gone = history.Entry(
+        path=out_dir / "Gone.mp4", title="", url="", size=0, when=0, missing=True
+    )
+    with serving(
+        probe=FakeProbe(),
+        make_job=FakeJob,
+        downloads_dir=lambda: out_dir,
+        recent=lambda: [entry, gone],
+    ) as (_server, client):
+        answer = client.get(client.api("history"))
+        assert answer.status == 200
+        found = answer.json()["entries"]
+        # A row without a title falls back to its file name, as in the app.
+        assert [row["title"] for row in found] == ["Killing Time", "Gone.mp4"]
+        assert found[0]["url"] == URL
+        assert found[0]["path"] == str(kept)
+        assert found[0]["sizeText"] == "2.0 KB"
+        assert found[0]["missing"] is False
+        # The file is gone, the row is not: it says so instead of vanishing.
+        assert found[1]["missing"] is True
+        assert found[1]["url"] == ""
+
+
+def test_the_page_shows_only_the_newest_few_saved_downloads(out_dir):
+    entry = history.Entry(path=out_dir / "a.mp4", title="A", url=URL, size=1, when=1.0)
+    with serving(
+        probe=FakeProbe(),
+        make_job=FakeJob,
+        downloads_dir=lambda: out_dir,
+        recent=lambda: [entry] * 30,
+    ) as (_server, client):
+        found = client.get(client.api("history")).json()["entries"]
+        assert len(found) == web.HISTORY_ON_PAGE
+
+
+def test_the_page_can_be_told_where_to_save(tmp_path, out_dir):
+    elsewhere = tmp_path / "Elsewhere"
+    elsewhere.mkdir()
+    with serving(probe=FakeProbe(), make_job=FakeJob, downloads_dir=lambda: out_dir) as (
+        _server,
+        client,
+    ):
+        assert client.get(client.api("folder")).json()["path"] == str(out_dir)
+
+        answer = client.post(client.api("folder"), {"path": str(elsewhere)})
+        assert answer.status == 200
+        assert answer.json()["path"] == str(elsewhere)
+        assert answer.json()["remembered"] is True
+        assert client.get(client.api("folder")).json()["path"] == str(elsewhere)
+        # The choice is in the settings file too (F13), not only in this page.
+        stored = config.read().values.get("download-dir")
+        assert stored is not None and Path(stored).resolve() == elsewhere.resolve()
+
+        # The choice is not decoration: the next download lands there.
+        started = client.post(client.api("download"), {"url": URL, "option": "137+140"})
+        assert started.status == 202
+        wait_for(client, started.json()["id"])
+        assert (elsewhere / "Killing Time [abc123].mp4").is_file()
+        assert not (out_dir / "Killing Time [abc123].mp4").exists()
+
+
+def test_a_chosen_folder_is_remembered_when_the_page_starts_again(
+    tmp_path, out_dir, monkeypatch
+):
+    """A restart — the page or the terminal — starts in the chosen folder (F13)."""
+    elsewhere = tmp_path / "Elsewhere"
+    elsewhere.mkdir()
+    with serving(probe=FakeProbe(), make_job=FakeJob, downloads_dir=lambda: out_dir) as (
+        _server,
+        client,
+    ):
+        assert client.post(client.api("folder"), {"path": str(elsewhere)}).status == 200
+
+    # The environment outranks the file, so step out of the fixture's way.
+    monkeypatch.delenv("VIDDL_DOWNLOAD_DIR")
+    assert config.download_dir() == elsewhere
+    with serving(
+        probe=FakeProbe(), make_job=FakeJob, downloads_dir=appdata.downloads_dir
+    ) as (_server, client):
+        assert client.get(client.api("folder")).json()["path"] == str(elsewhere)
+        started = client.post(client.api("download"), {"url": URL, "option": "137+140"})
+        assert started.status == 202
+        wait_for(client, started.json()["id"])
+        assert (elsewhere / "Killing Time [abc123].mp4").is_file()
+
+
+def test_a_folder_that_is_not_there_is_refused(tmp_path, out_dir):
+    with serving(probe=FakeProbe(), make_job=FakeJob, downloads_dir=lambda: out_dir) as (
+        _server,
+        client,
+    ):
+        for asked in (str(tmp_path / "nowhere"), "", "Downloads"):
+            answer = client.post(client.api("folder"), {"path": asked})
+            assert answer.status == 400, asked
+            assert answer.json()["error"]["message"]
+            # A refusal leaves the page saving where it already was.
+            assert client.get(client.api("folder")).json()["path"] == str(out_dir)
+        # And a refused folder is not written into the settings file.
+        assert "download-dir" not in config.read().values
+
+
 def test_the_page_is_not_cacheable_and_not_framable(out_dir):
     with serving(probe=FakeProbe(), make_job=FakeJob, downloads_dir=lambda: out_dir) as (_, client):
         answer = client.get(client.page())
@@ -371,8 +479,9 @@ def test_the_page_loads_nothing_from_anywhere_else(out_dir):
     html = (root / "index.html").read_text(encoding="utf-8")
     script = (root / "app.js").read_text(encoding="utf-8")
     style = (root / "app.css").read_text(encoding="utf-8")
+    theme = (root / "theme.js").read_text(encoding="utf-8")
     # The placeholder says "https://…" to a person, which is not a resource.
-    for body in (html, script, style):
+    for body in (html, script, style, theme):
         assert 'src="http' not in body
         assert 'href="http' not in body
         assert "@import" not in body
@@ -382,6 +491,7 @@ def test_the_page_loads_nothing_from_anywhere_else(out_dir):
     assert "onclick" not in html.lower()
     assert "<script>" not in html.lower()
     assert 'src="app.js"' in html
+    assert 'src="theme.js"' in html
     # Only the page's own endpoints, by relative name so the token stays in the URL.
     assert "api/lookup" in script
     assert "api/download" in script
