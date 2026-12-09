@@ -49,7 +49,14 @@ def test_nothing_is_written_until_a_preference_changes(no_environment, tmp_path)
     config.report()
     appdata.downloads_dir()
 
-    assert config.config_path() == tmp_path / "home" / ".config" / "viddl" / "config.toml"
+    # The settings file is where this platform puts it: %APPDATA% on Windows,
+    # ~/.config elsewhere.
+    under_home = (
+        tmp_path / "home" / "AppData" / "Roaming"
+        if sys.platform.startswith("win")
+        else tmp_path / "home" / ".config"
+    )
+    assert config.config_path() == under_home / "viddl" / "config.toml"
     assert not config.config_path().exists()
 
 

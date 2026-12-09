@@ -14,7 +14,8 @@
  *     node --test tests/web.browser.test.js
  *
  * Nothing here touches yt-dlp, the network, or the real settings file: the
- * fixture server answers `api/history`, `api/folder` and `api/lookup` itself.
+ * fixture server answers `api/history`, `api/folder`, `api/lookup` and — for
+ * the panel that opens mid-download — `api/download` and `api/jobs/<id>`.
  */
 
 const test = require('node:test');
@@ -59,6 +60,29 @@ const HISTORY = {
       missing: false,
     },
   ],
+};
+
+//: What a started download reports while it runs, forever: the test only
+//: needs the panel open, not a finish.
+const RUNNING = {
+  id: 'job1',
+  state: 'running',
+  title: 'Killing Time',
+  option: '1080p',
+  percent: 8,
+  downloaded: 4096,
+  total: 100000,
+  speed: '1.0 MB/s',
+  eta: '00:30',
+  status: 'Downloading video',
+  phase: 'download',
+  path: null,
+  name: null,
+  folder: null,
+  size: null,
+  alreadyHad: false,
+  attachments: [],
+  error: null,
 };
 
 //: What `api/lookup` answers for that row's link.
@@ -141,6 +165,18 @@ function serve() {
         answer(response, 200, JSON.stringify(FOUND));
       });
     }
+    if (request.method === 'POST' && address === '/api/download') {
+      return readBody(request, () =>
+        answer(
+          response,
+          202,
+          JSON.stringify({ id: 'job1', title: 'Killing Time', option: '1080p', live: false })
+        )
+      );
+    }
+    if (request.method === 'GET' && address === '/api/jobs/job1') {
+      return answer(response, 200, JSON.stringify(RUNNING));
+    }
     return answer(response, 404, JSON.stringify({ error: { message: 'Not found.' } }));
   });
   return new Promise((resolve) => {
@@ -163,7 +199,7 @@ async function open(site, options = {}) {
     channel: 'chromium',
     headless: !process.env.VIDDL_BROWSER_HEADED,
   });
-  const context = await browser.newContext();
+  const context = await browser.newContext({ viewport: options.viewport });
   if (options.clipboard) {
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
       origin: new URL(site.url).origin,
@@ -235,6 +271,35 @@ test('a chosen folder is the folder the page starts on after a reload', async ()
     );
     // Both the summary a reader sees and the box it would be edited in.
     assert.strictEqual(await page.locator('#folder-input').inputValue(), CHOSEN_FOLDER);
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});
+
+test('starting a download brings the progress panel into view', async () => {
+  const site = await serve();
+  // A window short enough that the panel opens below the quality list, as it
+  // does on a phone; the panel must be the thing on screen afterwards.
+  const { browser, page } = await open(site, { viewport: { width: 360, height: 480 } });
+  try {
+    await page.locator('#history-list .history-open').first().click();
+    await page.locator('#video').waitFor({ state: 'visible', timeout: 20000 });
+
+    await page.click('#download');
+    await page.locator('#progress').waitFor({ state: 'visible' });
+
+    // Scrolling is smooth, so wait for it to arrive rather than guess a delay;
+    // Stop has to be on screen too, not only the top of the panel.
+    await page.waitForFunction(
+      () => {
+        const panel = document.querySelector('#progress').getBoundingClientRect();
+        const stop = document.querySelector('#stop').getBoundingClientRect();
+        return panel.top >= 0 && panel.bottom <= window.innerHeight && stop.bottom <= window.innerHeight;
+      },
+      undefined,
+      { timeout: 5000 }
+    );
   } finally {
     await browser.close();
     await site.close();

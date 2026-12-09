@@ -518,6 +518,11 @@ class PlainJob(RecordingJob):
     pass
 
 
+#: The folder ``--plain`` is told to save into. Paths written to stdout are
+#: compared as this platform renders them, not as POSIX happens to spell them.
+PLAIN_FOLDER = Path("/tmp/viddl-plain-playlist")
+
+
 def run_plain(url=URL, *, playlist: bool = False, assume_yes: bool = True, info=None):
     out, err = io.StringIO(), io.StringIO()
     code = plain.run_plain(
@@ -527,7 +532,7 @@ def run_plain(url=URL, *, playlist: bool = False, assume_yes: bool = True, info=
         engine=FakeEngine(),
         probe=lambda engine, link, cookies="": info if info is not None else media(),
         make_job=PlainJob,
-        downloads_dir=lambda: Path("/tmp/viddl-plain-playlist"),
+        downloads_dir=lambda: PLAIN_FOLDER,
         stdout=out,
         stderr=err,
     )
@@ -556,9 +561,9 @@ def test_the_flag_downloads_every_video_and_lists_each_path(monkeypatch):
     assert "[3/3] Third video" in err
     assert "Saved all 3 videos." in err
     assert out.splitlines() == [
-        "/tmp/viddl-plain-playlist/one.mp4",
-        "/tmp/viddl-plain-playlist/two.mp4",
-        "/tmp/viddl-plain-playlist/three.mp4",
+        str(PLAIN_FOLDER / "one.mp4"),
+        str(PLAIN_FOLDER / "two.mp4"),
+        str(PLAIN_FOLDER / "three.mp4"),
     ]
     assert err.isascii(), "a playlist must not be the one path that breaks a legacy console"
 
@@ -572,8 +577,8 @@ def test_a_failure_in_the_middle_is_reported_and_the_rest_still_download(monkeyp
     assert "That video is not available any more." in err
     assert "Saved 2 of 3 videos; 1 could not be downloaded." in err
     assert out.splitlines() == [
-        "/tmp/viddl-plain-playlist/one.mp4",
-        "/tmp/viddl-plain-playlist/three.mp4",
+        str(PLAIN_FOLDER / "one.mp4"),
+        str(PLAIN_FOLDER / "three.mp4"),
     ]
 
 
@@ -894,7 +899,7 @@ def test_the_plain_playlist_says_already_had_instead_of_saved(monkeypatch):
         engine=FakeEngine(),
         probe=lambda engine, link, cookies="": media(),
         make_job=HadItJob,
-        downloads_dir=lambda: Path("/tmp/viddl-plain-playlist"),
+        downloads_dir=lambda: PLAIN_FOLDER,
         stdout=out,
         stderr=err,
     )
@@ -949,7 +954,7 @@ def test_quiet_leaves_a_playlist_with_nothing_but_its_paths(monkeypatch):
         engine=FakeEngine(),
         probe=lambda engine, link, cookies="": media(),
         make_job=RecordingJob,
-        downloads_dir=lambda: Path("/tmp/viddl-plain-playlist"),
+        downloads_dir=lambda: PLAIN_FOLDER,
         stdout=out,
         stderr=err,
     )

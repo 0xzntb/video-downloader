@@ -181,6 +181,10 @@ def test_javascript_parses():
             [NODE, "--check", str(EXTENSION / name)],
             capture_output=True,
             text=True,
+            # Node writes UTF-8 whatever the machine's code page is, and the
+            # default here would decode it as that code page and fail.
+            encoding="utf-8",
+            errors="replace",
         )
         assert result.returncode == 0, f"{name}: {result.stderr}"
 
@@ -192,6 +196,8 @@ def test_javascript_behaviour():
         [NODE, "--test", str(test_file)],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=str(test_file.parent.parent),
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -213,13 +219,26 @@ def test_the_extension_in_a_real_browser():
         )
     environment = dict(os.environ)
     environment["HOME"] = str(REAL_HOME)
-    environment.setdefault(
-        "PLAYWRIGHT_BROWSERS_PATH", str(REAL_HOME / ".cache" / "ms-playwright")
-    )
+    # This suite runs with the house and its folders moved into a sandbox, and
+    # Playwright would look for its browsers there — where they are not. Name
+    # the real cache instead, whichever of the three places it is in: a path
+    # that does not exist is worse than no path, because launch then fails.
+    for cache in (
+        REAL_HOME / ".cache" / "ms-playwright",  # POSIX
+        REAL_HOME / "AppData" / "Local" / "ms-playwright",  # Windows
+        REAL_HOME / "Library" / "Caches" / "ms-playwright",  # macOS
+    ):
+        if cache.is_dir():
+            environment.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(cache))
+            break
     result = subprocess.run(
         [NODE, "--test", str(BROWSER_TEST)],
         capture_output=True,
         text=True,
+        # The reporter draws ✔ and a TAP header in UTF-8; decoding that as the
+        # Windows code page left stdout empty and hid the real output.
+        encoding="utf-8",
+        errors="replace",
         cwd=str(REPO_ROOT),
         env=environment,
         timeout=600,
