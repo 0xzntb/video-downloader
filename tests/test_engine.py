@@ -957,11 +957,23 @@ def test_the_installer_says_how_big_the_download_is(tmp_path, monkeypatch):
     """The size goes in the line the user is watching, not only in the note."""
     monkeypatch.setattr(engine_mod, "_size_hint", lambda url, timeout=10: 152 * 1024 * 1024)
 
-    def body(url, dest, on_progress=None, **kwargs):
+    # The installer goes through ``_verified_download``, not ``download_to``,
+    # because a mirror is only used if what it serves can be checked. Some
+    # platforms are offered the program and some a bundle to unpack — Windows
+    # is the second — so faking the download alone left a real one running
+    # there. Both halves are faked, and so is the probe that decides it works.
+    def fetched(source, dest, *args, **kwargs):
         write_executable(Path(dest), "#!/bin/sh\necho 'ffmpeg version 7.0-fake'\n")
         return Path(dest)
 
-    monkeypatch.setattr(engine_mod, "download_to", body)
+    def unpacked(archive, pattern, dest, mode=0o700):
+        write_executable(Path(dest), "#!/bin/sh\necho 'ffmpeg version 7.0-fake'\n")
+
+    monkeypatch.setattr(engine_mod, "_verified_download", fetched)
+    monkeypatch.setattr(engine_mod, "_extract_member", unpacked)
+    monkeypatch.setattr(
+        engine_mod, "_run_probe", lambda prefix, *args, **kwargs: (True, "ffmpeg version 7.0-fake")
+    )
     messages: list = []
     Engine(home=tmp_path / "app").install_ffmpeg(on_status=messages.append)
 
