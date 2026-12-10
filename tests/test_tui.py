@@ -32,6 +32,7 @@ from viddl.tui import title as title_mod
 from viddl.tui.app import (
     _SPINNER,
     DownloadScreen,
+    FolderScreen,
     HelpScreen,
     HomeScreen,
     LinksScreen,
@@ -44,6 +45,7 @@ from viddl.tui.app import (
     StoppedScreen,
     ViddlApp,
     _failure_details,
+    _folder_from_text,
     _key_label,
     _links_from_text,
     _open_folder,
@@ -1105,6 +1107,98 @@ async def test_the_note_says_where_the_file_will_land(tmp_path):
         note = shown(app.screen, "#options-note")
         assert "Saves to" in note
         assert str(tmp_path / "Downloads") in note
+
+
+@pytest.mark.asyncio
+async def test_the_folder_can_be_chosen_before_the_download(tmp_path):
+    """Where the file goes is a choice here, not only a command-line flag (F13)."""
+    target = tmp_path / "Videos"
+    target.mkdir()
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        await pilot.press("ctrl+s")
+        await settle(pilot)
+        assert isinstance(app.screen, FolderScreen)
+
+        app.screen.query_one("#folder-input", Input).value = str(target)
+        await pilot.press("enter")
+        await settle(pilot)
+
+        # Back on the qualities, with both places that name the folder agreeing
+        # with the job that will write the file.
+        assert isinstance(app.screen, OptionsScreen)
+        assert str(target) in shown(app.screen, "#options-note")
+        assert app.downloads_dir() == target
+
+        # And the file itself lands in the chosen folder, not only the sentence
+        # that describes where it will go.
+        await pilot.click("#download")
+        await settle(pilot, rounds=20)
+        assert app.state.saved_path is not None
+        assert app.state.saved_path.parent == target
+
+
+@pytest.mark.asyncio
+async def test_a_folder_that_is_not_there_is_refused(tmp_path):
+    """A typed path that is not a folder costs a sentence, not a download (F13)."""
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        await pilot.press("ctrl+s")
+        await settle(pilot)
+
+        app.screen.query_one("#folder-input", Input).value = str(tmp_path / "nowhere")
+        await pilot.press("enter")
+        await settle(pilot)
+
+        assert isinstance(app.screen, FolderScreen)
+        assert "There is no folder at" in shown(app.screen, "#folder-status")
+        assert app.downloads_dir() != tmp_path / "nowhere"
+
+
+def test_a_path_that_cannot_be_read_is_not_a_folder(monkeypatch):
+    """A home directory that cannot be found costs a sentence, not a crash (F13)."""
+
+    def no_home(self):
+        raise RuntimeError("no home directory")
+
+    monkeypatch.setattr(Path, "expanduser", no_home)
+    folder, problem = _folder_from_text("~/Videos")
+    assert folder is None
+    assert "not a folder" in problem
+
+
+@pytest.mark.asyncio
+async def test_the_folder_screen_refuses_what_is_not_a_folder(tmp_path):
+    """A name, or a path that only goes part of the way, is said out loud (F13)."""
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        # The button, rather than the key: it is what the mouse reaches for.
+        await pilot.click("#change-folder")
+        await settle(pilot)
+        assert isinstance(app.screen, FolderScreen)
+
+        field = app.screen.query_one("#folder-input", Input)
+        field.value = ""
+        await pilot.press("enter")  # nothing typed at all
+        await settle(pilot)
+        assert "Type the full path" in shown(app.screen, "#folder-status")
+
+        field.value = "Downloads"
+        await pilot.click("#use")
+        await settle(pilot)
+        assert "whole path" in shown(app.screen, "#folder-status")
+
+        # Still on the folder screen, and nothing has been chosen.
+        assert isinstance(app.screen, FolderScreen)
+        assert app.save_dir is None
+
+        await pilot.click("#back")
+        await settle(pilot)
+        assert isinstance(app.screen, OptionsScreen)
+        assert app.save_dir is None
 
 
 @pytest.mark.asyncio

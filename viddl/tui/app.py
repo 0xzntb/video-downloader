@@ -535,7 +535,7 @@ class ViddlApp(App):
     }
 
     #home-panel, #options-panel, #download-panel, #stopped-panel, #result-panel,
-    #recent-panel, #help-panel {
+    #recent-panel, #help-panel, #folder-panel {
         width: 86;
         max-width: 98%;
         height: auto;
@@ -684,6 +684,24 @@ class ViddlApp(App):
     }
 
     #options-note {
+        padding-top: 1;
+    }
+
+    #folder-heading {
+        text-style: bold;
+        color: $text;
+        width: 100%;
+        height: auto;
+        padding-bottom: 1;
+    }
+
+    #folder-status, #folder-note {
+        color: $text-muted;
+        width: 100%;
+        height: auto;
+    }
+
+    #folder-note {
         padding-top: 1;
     }
 
@@ -872,6 +890,11 @@ class ViddlApp(App):
         # the row looking like a theme that did nothing.
         self.theme_note = theme_mod.no_colour_reason()
         self.services = services or Services(engine=Engine())
+        #: Where this run saves, once the folder screen has been used. ``None``
+        #: is the folder the command line, the settings file and the platform
+        #: already agreed on (F13); the choice only ever narrows it, for as long
+        #: as the app is open.
+        self.save_dir: Optional[Path] = None
         # A link arriving from the command line or a browser hand-off is still
         # a link from outside: it is checked here as well as at the CLI.
         self.state = State(
@@ -966,6 +989,26 @@ class ViddlApp(App):
         order = theme_mod.SCHEMES
         position = (order.index(self.theme_name) + 1) % len(order)
         self.set_theme(order[position])
+
+    # -- where the files go (F13) ---------------------------------------------
+    def downloads_dir(self) -> Path:
+        """Where this run's downloads are written.
+
+        A folder chosen on the qualities screen wins for the rest of the run, so
+        the line that says where a file will land and the job that writes it
+        can never disagree. A run that never chose one keeps the answer the
+        command line, the settings file and the platform already gave.
+        """
+
+        return self.save_dir or self.services.downloads_dir()
+
+    def set_save_dir(self, folder: Path) -> None:
+        """Save here for the rest of this run, and say so where it is shown."""
+
+        self.save_dir = folder
+        for screen in self.screen_stack:
+            if isinstance(screen, OptionsScreen):
+                screen.refresh_folder()
 
     def _post(self, callback: Callable[..., Any], *args: Any) -> None:
         """Call a UI callback from a worker thread.
@@ -1507,6 +1550,103 @@ class HomeScreen(ViddlScreen):
         self.app.action_quit_app()
 
 
+def _folder_from_text(text: str) -> Tuple[Optional[Path], str]:
+    """The folder typed into the Save-to box, or the sentence saying why not.
+
+    The same rule the ``--web`` page applies: a whole path to a folder that is
+    already there. Making directories is left to the person — a typo should
+    cost a message, not a tree of folders nobody asked for.
+    """
+
+    raw = str(text or "").strip().strip('"').strip("'")
+    if not raw:
+        return None, "Type the full path of a folder to save downloads in."
+    try:
+        chosen = Path(raw).expanduser()
+    except (OSError, RuntimeError, ValueError):
+        return None, "That is not a folder. Type the full path of one that exists."
+    if not chosen.is_absolute():
+        return None, "Give the whole path, starting from the drive or from ~."
+    try:
+        there = chosen.is_dir()
+    except OSError:  # pragma: no cover - an unreadable path is not a folder
+        there = False
+    if not there:
+        return None, f"There is no folder at {chosen}. Make it first, or choose one that exists."
+    return chosen, ""
+
+
+class FolderScreen(ViddlScreen):
+    """Beside the qualities screen: where the next downloads go.
+
+    The folder is otherwise a command-line setting (``--download-dir``, or
+    ``viddl --set download-dir``), and the qualities screen can only say where
+    a file will land — by the time it says so, the download is one keypress
+    away and the answer has nowhere to be changed. Asked here, before the
+    quality is taken, the choice costs nothing: no download is running, and no
+    part file is waiting in a folder it expects.
+
+    The choice lasts for this run, like the theme, and for the same reason:
+    writing the settings file is ``--set``'s job, so a keystroke does not
+    quietly leave one behind. The note under the box says how to keep it.
+    """
+
+    BINDINGS: ClassVar[List[BindingType]] = [
+        Binding("escape", "go_back", "Back", show=True),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="folder-panel"):
+            yield Static("Where should downloads go?", id="folder-heading")
+            yield Static(
+                "A folder that already exists, as a whole path — from the drive, "
+                "or starting with ~.",
+                id="folder-status",
+            )
+            yield Input(placeholder="~/Videos", id="folder-input")
+            with Horizontal(classes="buttons"):
+                yield Button("Use it", variant="primary", id="use")
+                yield Button("Back", id="back")
+            yield Static(
+                "To keep a folder between runs: viddl --set download-dir <folder>",
+                id="folder-note",
+            )
+        yield Footer()
+
+    def on_mount(self) -> None:
+        field = self.query_one("#folder-input", Input)
+        # The folder in force right now, so choosing the same one again is an
+        # edit away rather than a path to retype.
+        try:
+            field.value = str(self.app.downloads_dir())
+        except OSError:  # pragma: no cover - a home directory that cannot be read
+            field.value = ""
+        field.focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.action_use()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "use":
+            self.action_use()
+        elif event.button.id == "back":
+            self.app.pop_screen()
+
+    def action_use(self) -> None:
+        """Take the folder if it is one, and say where the files will go."""
+
+        field = self.query_one("#folder-input", Input)
+        folder, problem = _folder_from_text(field.value)
+        if folder is None:
+            self.query_one("#folder-status", Static).update(_plain(problem))
+            field.focus()
+            return
+        self.app.set_save_dir(folder)
+        self.app.pop_screen()
+        self.app.notify(f"Downloads will be saved to {folder}.", timeout=5)
+
+
 def _url_from_scheme(raw: str) -> str:
     """Pull the target link out of a ``viddl://`` hand-off."""
     from ..protocol import parse_scheme_url
@@ -1768,6 +1908,9 @@ class OptionsScreen(ViddlScreen):
         Binding("s", "extra('subs')", "Subtitles", show=False),
         Binding("m", "extra('details')", "Details", show=False),
         Binding("t", "extra('cover')", "Cover image", show=False),
+        # Where the file will land, changed from the screen that says where it
+        # will land (F13): Ctrl+S cannot be a letter typed into the link box.
+        Binding("ctrl+s", "change_folder", "Save to", show=True),
     ]
 
     def compose(self) -> ComposeResult:
@@ -1789,10 +1932,13 @@ class OptionsScreen(ViddlScreen):
                         classes="extra-toggle",
                         # What the one-word label actually adds, for a mouse
                         # that stops on it.
-                        tooltip=extra.note,
-                    )
+                                            tooltip=extra.note,
+                )
             with Horizontal(classes="buttons"):
                 yield Button("Download", variant="primary", id="download")
+                # Where the file lands is a sentence in the note; this is the
+                # way to change it while that is still true (F13).
+                yield Button("Change folder", id="change-folder")
                 yield Button("Choose videos…", id="playlist")
                 yield Button("Update engine", id="update-engine")
                 yield Button("Set up ffmpeg", id="get-ffmpeg")
@@ -2254,7 +2400,7 @@ class OptionsScreen(ViddlScreen):
                 # Two different promises, so they are worded differently (F4):
                 # the original row really is the site's own file, while every
                 # other row is an encoder doing its best with what it was given.
-                folder = self.app.services.downloads_dir()
+                folder = self.app.downloads_dir()
                 if option.keeps_source_audio:
                     lines.append(
                         f"Audio only — the site's own {option.audio_format} file, "
@@ -2268,8 +2414,9 @@ class OptionsScreen(ViddlScreen):
                         "add quality the source does not have."
                     )
             else:
-                folder = self.app.services.downloads_dir()
-                lines.append(f"Saves to {folder}  ·  {option.size_text}")
+                lines.append(
+                    f"Saves to {self.app.downloads_dir()}  ·  {option.size_text}"
+                )
             extras_note = self.extras_note(option)
             if extras_note:
                 lines.append(extras_note)
@@ -2277,6 +2424,17 @@ class OptionsScreen(ViddlScreen):
             if network_note:
                 lines.append(network_note)
             note.update(_plain("\n".join(lines)))
+
+    # -- where the download goes (F13) ---------------------------------------
+    def refresh_folder(self) -> None:
+        """Say where the files will land, with the folder just chosen."""
+
+        self.refresh_note()
+
+    def action_change_folder(self) -> None:
+        """Ask where the next download goes, while nothing is running yet."""
+
+        self.app.push_screen(FolderScreen())
 
     def network_note(self) -> str:
         """How this session was told to use the network, when it was (F11).
@@ -2377,6 +2535,8 @@ class OptionsScreen(ViddlScreen):
             self.setup_ffmpeg()
         elif button_id == "stop-probe":
             self.action_stop_probe()
+        elif button_id == "change-folder":
+            self.action_change_folder()
         elif button_id == "live-start":
             self.action_live_start()
 
@@ -2796,7 +2956,7 @@ class DownloadScreen(ViddlScreen):
 
         live = bool(app.state.info is not None and app.state.info.is_live)
         try:
-            out_dir = app.services.downloads_dir()
+            out_dir = app.downloads_dir()
             job = app.services.make_job(
                 app.services.engine,
                 app.state.url,
@@ -2864,7 +3024,7 @@ class DownloadScreen(ViddlScreen):
             playlist,
             entries,
             option,
-            app.services.downloads_dir(),
+            app.downloads_dir(),
             cookies=app.state.cookies_browser,
             extras=app.state.extras,
             archive=app.state.archive,
@@ -3752,7 +3912,7 @@ class QueueResultScreen(ViddlScreen):
         self.app.go_home()
 
     def action_open_folder(self) -> None:
-        target = self.saved[0] if self.saved else self.app.services.downloads_dir()
+        target = self.saved[0] if self.saved else self.app.downloads_dir()
         problem = _open_folder(target)
         if problem:
             self.notify(problem, severity="warning")

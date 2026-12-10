@@ -38,6 +38,11 @@ next one — so a reader can always tell what they have from what they do not.
 - **ffmpeg, offered rather than demanded.** Rows that need it say so, and a
   button installs it if it is missing; the copy Viddl installs is verified and
   kept private like the engine.
+- **A folder you can choose before downloading.** The qualities screen says
+  where the file will land, and *Change folder* (or `Ctrl+S`) points the rest
+  of the run at another folder that already exists — rather than starting the
+  app again with a flag, or finding the file somewhere unexpected afterwards.
+  `--download-dir` and `viddl --set download-dir` still say where a run starts.
 - **Audio only**, as the original M4A with no re-encode, or as MP3, Opus or FLAC
   at chosen bitrates.
 - **Subtitles, details and cover images** can be ticked on the qualities screen

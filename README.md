@@ -174,7 +174,7 @@ Nothing is installed system-wide and no configuration files are created.
 | Take a whole playlist, or just some of it | Choose **Choose videos…** on the qualities screen (`p`), or `viddl --plain --playlist --yes <link>` |
 | Add subtitles, details or a cover image | Tick them in the **Extras** row on the qualities screen (`s`, `m`, `t`), or `viddl --extras subs,details,cover <link>` |
 | See what qualities a link has, without downloading | `viddl --list-qualities <link>` |
-| Save somewhere else for one run | `viddl --download-dir ~/Videos <link>` |
+| Save somewhere else for one run | **Change folder** on the qualities screen (`Ctrl+S`), or `viddl --download-dir ~/Videos <link>` |
 | Skip videos you have already downloaded | `viddl --download-archive <link>` (see [What is remembered](#what-is-remembered-between-runs)) |
 | Keep a call, a game or a stream usable while it downloads | `viddl --limit-rate 2M <link>` (see [A slow connection, a busy one, or a proxy](#a-slow-connection-a-busy-one-or-a-proxy)) |
 | Download through a proxy | `viddl --proxy socks5://127.0.0.1:1080 <link>` |
@@ -199,7 +199,8 @@ In the app:
   as you move over them.
 * **Keyboard** — `↑`/`↓` or `j`/`k` to move, `Enter` to download, `Tab` between
   buttons, `Esc` to go back, `Ctrl+Q` to quit. On the qualities screen `s`,
-  `m` and `t` switch subtitles, details and the cover image on and off.
+  `m` and `t` switch subtitles, details and the cover image on and off, and
+  `Ctrl+S` chooses the folder the files are saved in.
   On the home screen `Ctrl+T` changes the colour scheme. On the done screen `p`
   plays the file, `o` shows it in its folder and `c` copies its path; on the
   failure screen `d` opens the details, `c` copies them and `r` tries the same
