@@ -52,7 +52,7 @@ LAST_FRAME_MS = 1800
 def palette():
     """The dark scheme, exactly as the app draws it (U1)."""
     sys.path.insert(0, str(REPO))
-    from viddl.theme import PALETTES, DARK  # noqa: E402 - after the path is set
+    from viddl.theme import DARK, PALETTES
 
     return PALETTES[DARK]
 
@@ -196,8 +196,8 @@ def draw_screen(state: List, fonts) -> Image.Image:
                     break
                 text += other_char or " "
                 column += 1
-            left = int(round(start * fonts["advance"]))
-            right = int(round(column * fonts["advance"]))
+            left = round(start * fonts["advance"])
+            right = round(column * fonts["advance"])
             top = row_index * LINE_HEIGHT
             if background.lower() != scheme.background.lower():
                 brush.rectangle([left, top, right - 1, top + LINE_HEIGHT - 1], fill=background)
@@ -234,7 +234,7 @@ def make_gif() -> int:
 
     for index in range(len(moments)):
         end = moments[index + 1] if index + 1 < len(moments) else moments[index] + 0.9
-        durations.append(max(0, int(round((end - moments[index]) * 1000))))
+        durations.append(max(0, round((end - moments[index]) * 1000)))
     # A frame nobody could see — a repaint caught halfway — is dropped, and the
     # time it would have had goes to the frame before it, which is a screen
     # somebody could actually read. Judged on the frame's own duration: two

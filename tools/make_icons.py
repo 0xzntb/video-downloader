@@ -45,21 +45,19 @@ def _arrow(x: float, y: float) -> bool:
         progress = (y - 0.46) / 0.20
         if abs(x - 0.5) <= 0.22 * (1 - progress):
             return True
-    if 0.27 <= x <= 0.73 and 0.76 <= y <= 0.86:
-        return True
-    return False
+    return 0.27 <= x <= 0.73 and 0.76 <= y <= 0.86
 
 
 def _pixel(x: float, y: float):
     """Colour for one (supersampled) sample point in 0..1 space."""
     if _arrow(x, y):
-        return WHITE + (255,)
+        return (*WHITE, 255)
     if _rounded(x, y, 0.0, 1.0, 0.0, 1.0, 0.24):
         blend = min(1.0, max(0.0, (x + y) / 2))
         colour = tuple(
             int(TOP_LEFT[i] + (BOTTOM_RIGHT[i] - TOP_LEFT[i]) * blend) for i in range(3)
         )
-        return colour + (255,)
+        return (*colour, 255)
     return (0, 0, 0, 0)
 
 
