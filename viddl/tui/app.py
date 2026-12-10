@@ -1598,9 +1598,10 @@ class FolderScreen(ViddlScreen):
     def compose(self) -> ComposeResult:
         with Vertical(id="folder-panel"):
             yield Static("Where should downloads go?", id="folder-heading")
+            # One line, not two: the panel is a fixed 86 columns, so a longer
+            # sentence strands its last word and reads like a stray label.
             yield Static(
-                "A folder that already exists, as a whole path — from the drive, "
-                "or starting with ~.",
+                "An existing folder as a whole path — from the drive, or from ~.",
                 id="folder-status",
             )
             yield Input(placeholder="~/Videos", id="folder-input")
