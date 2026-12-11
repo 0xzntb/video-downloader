@@ -5,7 +5,7 @@ Two jobs, because they share everything that matters: the colours, which are
 read from :mod:`viddl.theme` rather than copied, and the font, which is the
 monospace one matplotlib already ships.
 
-    python docs/demo/render.py gif       # docs/demo/viddl.gif
+    python docs/demo/render.py gif       # docs/demo/viddl.gif, and its fingerprint
     python docs/demo/render.py banner    # docs/banner.png
 
 The GIF is not a screen recording of a screen recording: the ``.cast`` file is
@@ -21,6 +21,7 @@ not runtime dependencies of the app, so they are the ``docs`` extra:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -33,6 +34,11 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 CAST = HERE / "viddl.cast"
 GIF = HERE / "viddl.gif"
+#: What the demo shows, in a form that does not depend on the machine drawing
+#: it. The GIF's bytes do: the font rasteriser rounds a cell differently on
+#: macOS, Linux and Windows, so a check on the file itself fails on the runner
+#: rather than on the change. CI compares this file instead.
+FINGERPRINT = HERE / "viddl.fingerprint"
 BANNER = REPO / "docs" / "banner.png"
 ICON = REPO / "viddl" / "browser_extension" / "icons" / "icon128.png"
 
@@ -207,6 +213,29 @@ def draw_screen(state: List, fonts) -> Image.Image:
     return image
 
 
+def fingerprint(states: List[List], durations: List[int]) -> str:
+    """A hash of the demo as terminal cells and times, not as pixels.
+
+    Every character, colour and attribute of every frame, and how long it is
+    held, is what the committed picture is supposed to say. Two terminals that
+    draw the same cells with different hinted glyphs are the same demo; a row
+    of text that changed is not.
+    """
+    digest = hashlib.sha256()
+    for duration, state in zip(durations, states):
+        digest.update(f"{duration}\n".encode())
+        for row in state:
+            line = "\x1f".join(
+                "\x1e".join(
+                    (cell[0], cell[1], cell[2], str(int(cell[3])), str(int(cell[4])))
+                )
+                for cell in row
+            )
+            digest.update(line.encode())
+            digest.update(b"\n")
+    return "sha256:" + digest.hexdigest()
+
+
 def make_gif() -> int:
     header, states = replay()
     regular = ImageFont.truetype(font_path(), FONT_SIZE)
@@ -243,12 +272,14 @@ def make_gif() -> int:
     # 140ms.
     merged_frames: List[Image.Image] = []
     merged_durations: List[int] = []
-    for frame, duration in zip(frames, durations):
+    merged_states: List[List] = []
+    for (_moment, state), frame, duration in zip(states, frames, durations):
         if merged_durations and duration < MIN_FRAME_MS:
             merged_durations[-1] += duration
             continue
         merged_frames.append(frame)
         merged_durations.append(duration)
+        merged_states.append(state)
     merged_durations[-1] = LAST_FRAME_MS
 
     merged_frames[0].save(
@@ -258,6 +289,9 @@ def make_gif() -> int:
         duration=merged_durations,
         loop=0,
         optimize=True,
+    )
+    FINGERPRINT.write_text(
+        fingerprint(merged_states, merged_durations) + "\n", encoding="utf-8"
     )
     print(
         f"wrote {GIF.relative_to(REPO)}: {len(merged_frames)} frames, "

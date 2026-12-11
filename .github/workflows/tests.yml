@@ -225,12 +225,17 @@ jobs:
   # The README's GIF is a build artefact that lives in the repository, and a
   # stale one is a picture of an app that no longer exists — the folder button
   # was missing from it for exactly that reason. This rebuilds it from the
-  # committed recording and fails if the result is not the file in the tree.
-  # The recording itself is not replayed: it is driven through a pseudo-terminal
-  # and its timing depends on the machine, so it is made by hand (record.py) and
-  # committed; only the drawing is checked here.
+  # committed recording and fails if what the demo shows has changed.
+  #
+  # It compares the fingerprint render.py writes next to the GIF, not the GIF's
+  # bytes: those depend on the machine that draws them (the font rasteriser
+  # rounds a cell's width differently on macOS, Linux and Windows), and a check
+  # that fails on the runner instead of on the change would be turned off in a
+  # week. The recording itself is not replayed either — it is driven through a
+  # pseudo-terminal and its timing depends on the machine — so only the drawing
+  # is checked.
   demo:
-    name: The demo GIF matches the recording
+    name: The demo matches the recording
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -249,11 +254,11 @@ jobs:
       - name: Rebuild the GIF
         run: python docs/demo/render.py gif
 
-      - name: It is the file in the tree
+      - name: It is the demo in the tree
         run: |
-          if ! git diff --quiet -- docs/demo/viddl.gif; then
-            echo "::error::docs/demo/viddl.gif is stale — run 'python docs/demo/render.py gif' and commit the result"
-            git diff --stat -- docs/demo/viddl.gif
+          if ! git diff --quiet -- docs/demo/viddl.fingerprint; then
+            echo "::error::the demo changed — run 'python docs/demo/render.py gif' and commit the GIF and its fingerprint"
+            git diff -- docs/demo/viddl.fingerprint
             exit 1
           fi
 
