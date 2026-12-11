@@ -14,9 +14,9 @@ keyboard both work, everywhere.
 There is no server, no account, nothing to configure, and no data leaves your
 machine except the download itself.
 
-![A recording of the app: a link is pasted, 720p is picked, and the file lands in Downloads](docs/demo/viddl.gif)
+![A recording of the app: a link is pasted, 720p is picked on the screen that also offers Change folder, and the file lands in Downloads](docs/demo/viddl.gif)
 
-*Eleven seconds of the real app — a link pasted, a quality picked, the file
+*Fourteen seconds of the real app — a link pasted, a quality picked, the file
 saved — recorded in a pseudo-terminal and replayed through a terminal emulator,
 so the colours are the ones a terminal would have shown. The text version is
 below, for anywhere a GIF cannot follow.*
@@ -205,6 +205,11 @@ In the app:
   plays the file, `o` shows it in its folder and `c` copies its path; on the
   failure screen `d` opens the details, `c` copies them and `r` tries the same
   link again.
+* **Where the file goes, before it goes there** — the qualities screen says
+  where the next file will land, and **Change folder** (`Ctrl+S`) points the
+  rest of the run at another folder that already exists. The choice is made
+  while nothing is downloading, so it costs no part-file; `viddl --download-dir`
+  and `viddl --set download-dir` are still how a run or every run starts out.
 * **Every key, on one page** — press `F1`, or `?` anywhere that is not the link
   box, for the keys that work where you are standing: the whole list, including
   the ones the footer has no room for, gathered from the app itself so it cannot
