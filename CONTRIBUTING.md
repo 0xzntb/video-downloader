@@ -185,7 +185,7 @@ falling out of step fails the pull request instead of somebody's install.
 The GIF and the banner at the top of the README are generated from the real app:
 
 ```sh
-pip install pillow pyte matplotlib
+pip install -e ".[docs]"
 .venv/bin/python docs/demo/record.py
 .venv/bin/python docs/demo/render.py gif
 .venv/bin/python docs/demo/render.py banner

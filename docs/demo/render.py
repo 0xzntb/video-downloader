@@ -15,7 +15,8 @@ screen actually changes, and each one is held for as long as it was on screen,
 so a nine-second demo is about ninety frames rather than five hundred.
 
 Needs ``pillow``, ``pyte`` and ``matplotlib`` (for its fonts) — build tools,
-not runtime dependencies of the app.
+not runtime dependencies of the app, so they are the ``docs`` extra:
+``pip install -e ".[docs]"``.
 """
 
 from __future__ import annotations

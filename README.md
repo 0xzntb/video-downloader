@@ -1378,7 +1378,7 @@ waits for the screen that invites the next key, and writes an asciinema v2
 recording; `docs/demo/render.py` replays that recording through a terminal
 emulator and draws the frames, using the app's own palette and the monospace
 font matplotlib ships. The engine is the only stand-in: every screen in the GIF
-is the app's. Regenerate both with `pip install pillow pyte matplotlib` and
+is the app's. Regenerate both with `pip install -e ".[docs]"` and
 
 ```sh
 python3 docs/demo/record.py
