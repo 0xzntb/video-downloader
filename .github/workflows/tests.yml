@@ -222,6 +222,41 @@ jobs:
           # A run that exercised nothing is not a green run.
           grep -qE "^# pass [1-9]" browser-output.txt
 
+  # The README's GIF is a build artefact that lives in the repository, and a
+  # stale one is a picture of an app that no longer exists — the folder button
+  # was missing from it for exactly that reason. This rebuilds it from the
+  # committed recording and fails if the result is not the file in the tree.
+  # The recording itself is not replayed: it is driven through a pseudo-terminal
+  # and its timing depends on the machine, so it is made by hand (record.py) and
+  # committed; only the drawing is checked here.
+  demo:
+    name: The demo GIF matches the recording
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The same extra a contributor installs to rebuild it by hand, so the
+      # check and the instruction in CONTRIBUTING cannot drift apart.
+      - name: Install the demo's build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[docs]"
+
+      - name: Rebuild the GIF
+        run: python docs/demo/render.py gif
+
+      - name: It is the file in the tree
+        run: |
+          if ! git diff --quiet -- docs/demo/viddl.gif; then
+            echo "::error::docs/demo/viddl.gif is stale — run 'python docs/demo/render.py gif' and commit the result"
+            git diff --stat -- docs/demo/viddl.gif
+            exit 1
+          fi
+
   # E12: the artefact somebody installs. Everything above runs against a checkout,
   # where every file is on the path and nothing has to be packaged; a wheel is a
   # different thing, and the browser extension and the --web page only reach it if
