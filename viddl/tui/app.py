@@ -106,6 +106,9 @@ _LINK_LABEL = (
 #: the short form says what goes in the box instead of showing half of it.
 _LINK_PLACEHOLDER = "https://www.youtube.com/watch?v=…"
 _NARROW_LINK_PLACEHOLDER = "Paste a link…"
+#: Below thirty-six columns even that is clipped to "Paste a", so the box says
+#: what it is for in the fewest cells that still read as an instruction.
+_TINY_LINK_PLACEHOLDER = "Link…"
 
 #: Below this many columns a screen lays its buttons and toggles out one under
 #: the other. Measured on the qualities screen: eight buttons of their own
@@ -748,6 +751,10 @@ class ViddlApp(App):
        tall as it needs and nothing is left to elide. */
     .choice-row.narrow-row {
         height: auto;
+        /* The side padding is two cells, and at twenty-six columns they are
+           the difference between "uncompressed" on one line and broken in
+           the middle of the word. */
+        padding: 0;
         text-wrap: wrap;
         text-overflow: clip;
     }
@@ -1358,9 +1365,19 @@ class ViddlFooter(Footer):
 
     def compose(self) -> ComposeResult:
         narrow = self.app.size.width < NARROW_WIDTH
+        room = self.app.size.width
+        used = 0
         for widget in super().compose():
-            if narrow and getattr(widget, "description", ""):
-                widget.description = ""
+            if narrow:
+                # A key that does not fit whole is left off rather than sliced
+                # at the window's edge: half a key reads as a broken one.
+                # Every one of them is still on the F1 page.
+                width = len(getattr(widget, "key_display", "")) + 1
+                if used + width > room:
+                    continue
+                used += width
+                if getattr(widget, "description", ""):
+                    widget.description = ""
             yield widget
 
 
@@ -1415,11 +1432,13 @@ class HomeScreen(ViddlScreen):
     def on_resize(self, event: events.Resize) -> None:
         super().on_resize(event)
         # An example that fits, rather than one clipped at the panel's edge.
-        self.query_one("#url-input", Input).placeholder = (
-            _NARROW_LINK_PLACEHOLDER
-            if event.size.width < NARROW_WIDTH
-            else _LINK_PLACEHOLDER
-        )
+        if event.size.width < 36:
+            placeholder = _TINY_LINK_PLACEHOLDER
+        elif event.size.width < NARROW_WIDTH:
+            placeholder = _NARROW_LINK_PLACEHOLDER
+        else:
+            placeholder = _LINK_PLACEHOLDER
+        self.query_one("#url-input", Input).placeholder = placeholder
 
     def on_mount(self) -> None:
         # Only an old engine has an update worth offering (F3): on a current

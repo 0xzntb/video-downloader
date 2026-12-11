@@ -154,7 +154,11 @@ class ChoiceRow(Static):
         width = max(8, self._row_width())
         label_style = "bold" if self.is_active else ""
         first = Text(f"{CURSOR_MARK} " if self.is_active else "  ")
-        label_lines = textwrap.wrap(self.row_label, max(4, width - 2)) or [""]
+        # A hyphen is part of the word here ("no re-encode" is two words, not
+        # three); it wraps between words, not at a hyphen inside one.
+        label_lines = textwrap.wrap(
+            self.row_label, max(4, width - 2), break_on_hyphens=False
+        ) or [""]
         first.append(label_lines[0], style=label_style)
         # The size stays on the label's line when it still fits there; on a
         # truly narrow row it moves down beside the note instead of squeezing
@@ -168,25 +172,16 @@ class ChoiceRow(Static):
         lines = [first]
         for chunk in label_lines[1:]:
             lines.append(Text("  " + chunk, style=label_style))
-
-        prefix = "  "
         if not size_beside_label:
-            prefix += self.row_size + "  "
-        detail = Text(prefix[:2])
-        if not size_beside_label:
-            detail.append(self.row_size, style=size_style)
-            detail.append("  ")
+            # The size gets a line of its own rather than sharing the note's:
+            # at twenty-six columns the two together leave four cells for the
+            # note, which breaks "video" down the middle to make it fit.
+            lines.append(Text("  " + self.row_size, style=size_style))
         if self.row_note:
-            note_lines = textwrap.wrap(self.row_note, max(4, width - len(prefix)))
-            if note_lines:
-                detail.append(note_lines[0], style=note_style)
-                lines.append(detail)
-                for chunk in note_lines[1:]:
-                    lines.append(Text("  " + chunk, style=note_style))
-        elif not size_beside_label:
-            # A row with no note has nothing to draw on the second line unless
-            # the size had to move there.
-            lines.append(detail)
+            for chunk in textwrap.wrap(
+                self.row_note, max(4, width - 2), break_on_hyphens=False
+            ):
+                lines.append(Text("  " + chunk, style=note_style))
         combined = lines[0]
         for line in lines[1:]:
             combined.append("\n")

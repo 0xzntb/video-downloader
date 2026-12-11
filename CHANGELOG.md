@@ -125,6 +125,10 @@ next one — so a reader can always tell what they have from what they do not.
   *Change folder* among them — were laid out in a row wider than the panel, so
   the last ones were not drawn at all. Rows now put the note on a line of its
   own and break it themselves, the buttons and extras stack, the footer keeps
-  its keys and drops the words, and the link box's example shortens to fit. A
-  panel taller than the window also starts at its first row, so a title is no
-  longer scrolled out of sight by the centring it used to get.
+  its keys and drops the words, and the link box's example shortens to fit. At
+  twenty-six columns the size moves onto its own line so the note is not left
+  four cells wide, the example shortens again to `Link…`, and a key that does
+  not fit whole is left off the bar instead of being sliced in half (the `F1`
+  page still lists it). A panel taller than the window also starts at its first
+  row, so a title is no longer scrolled out of sight by the centring it used to
+  get.

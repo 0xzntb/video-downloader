@@ -31,6 +31,7 @@ from viddl.protocol import build_scheme_url
 from viddl.tui import title as title_mod
 from viddl.tui.app import (
     _SPINNER,
+    _TINY_LINK_PLACEHOLDER,
     DownloadScreen,
     FolderScreen,
     HelpScreen,
@@ -3866,6 +3867,45 @@ async def test_a_narrow_window_wraps_the_rows_and_stacks_the_buttons(tmp_path):
             getattr(key, "description", "") for key in screen.query("FooterKey")
         )
         assert all(not row.has_class("narrow-row") for row in screen.query(ChoiceRow))
+
+
+@pytest.mark.asyncio
+async def test_a_twenty_six_column_window_leaves_no_text_at_the_edge(tmp_path):
+    """The narrowest layout still checked: every line and every key is whole.
+
+    At twenty-six columns the size had to share a line with the note, which
+    left four cells for it and broke "video" into "vide" and "o"; the footer
+    was wider than the window and sliced the last key down to "f". The size
+    now has its own line, and a key that does not fit whole is left off the
+    bar (the F1 page still lists it) rather than drawn in half.
+    """
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(26, 20)) as pilot:
+        await settle(pilot)
+        screen = app.screen
+        panel = screen.query_one("#options-panel")
+        rows = list(screen.query(ChoiceRow))
+        assert rows
+        for row in rows:
+            assert row.has_class("narrow-row")
+            text = str(row.render())
+            # Every character is there, even where a word too long for the
+            # line was broken; the comparison ignores the breaks themselves.
+            assert "".join(row.row_note.split()) in "".join(text.split())
+            assert "…" not in text
+            assert row.virtual_size.height == len(text.splitlines())
+            assert row.region.right <= panel.region.right
+        keys = list(screen.query("FooterKey"))
+        assert keys
+        for key in keys:
+            assert key.region.right <= 26
+
+    # The box's example also has a form short enough for this window.
+    app = ViddlApp(services=make_services(tmp_path))
+    async with app.run_test(size=(26, 20)) as pilot:
+        await settle(pilot)
+        box = app.screen.query_one("#url-input", Input)
+        assert box.placeholder == _TINY_LINK_PLACEHOLDER
 
 
 @pytest.mark.asyncio
