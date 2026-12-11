@@ -3749,6 +3749,53 @@ async def test_the_page_fits_a_small_terminal_and_scrolls_the_rest(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_short_window_scrolls_the_panel_instead_of_the_footer_covering_it(tmp_path):
+    """A panel taller than the window used to run on under the footer.
+
+    The footer docks over the bottom row, but a screen's content box is still
+    the whole window, so on a 50 by 18 terminal the qualities panel simply kept
+    going: its last rows -- the Download and Change folder buttons among them --
+    were drawn *under* the footer, and the screen scrolled in a way that left
+    one row permanently covered. Capping the panel at the space that is left
+    gives it its own scrollbar instead: at every height the border is on screen,
+    the footer is not drawn over any of it, and the rows that do not fit are one
+    wheel notch away.
+    """
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(50, 18)) as pilot:
+        await settle(pilot)
+        screen = app.screen
+        assert isinstance(screen, OptionsScreen)
+        panel = screen.query_one("#options-panel")
+        footer = screen.query_one("Footer")
+
+        # The panel stops where the footer starts, so nothing is drawn beneath it.
+        assert panel.region.bottom <= footer.region.y
+        # Everything below the fold belongs to the panel's own scrollbar, not the
+        # screen's: one scroller, and it is the panel.
+        assert panel.max_scroll_y > 0
+        assert screen.max_scroll_y == 0
+
+        note = screen.query_one("#options-note")
+        assert note.region.y >= panel.region.bottom, "the note starts below the fold"
+        panel.scroll_end(animate=False)
+        await settle(pilot)
+        assert note.region.bottom <= panel.region.bottom, "and scrolling brings it in"
+
+    # The other side of it: a window with room to spare is unchanged, with the
+    # panel whole and nothing to scroll.
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, OptionsScreen)
+        panel = app.screen.query_one("#options-panel")
+        footer = app.screen.query_one("Footer")
+        assert panel.region.bottom <= footer.region.y
+        assert panel.max_scroll_y == 0
+        assert app.screen.max_scroll_y == 0
+
+
+@pytest.mark.asyncio
 async def test_a_failed_download_can_be_tried_again(tmp_path):
     class CountingFailingJob(FailingJob):
         made: ClassVar[list] = []

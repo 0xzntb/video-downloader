@@ -110,3 +110,13 @@ next one — so a reader can always tell what they have from what they do not.
 - **Installers for both platforms** that work for one account: a private virtual
   environment, a launcher on the user `PATH`, and the `viddl://` handler.
   `uninstall.sh` / `uninstall.ps1` take it all back out again.
+
+### Fixed
+
+- **A short window scrolls instead of hiding its last row.** The footer docks
+  over the bottom of the window, but a screen laid its panel out against the
+  full height anyway, so on a terminal shorter than roughly 22 rows the panel
+  drew its last lines *under* the footer — the buttons on the qualities screen
+  among them — and scrolling could not help, because the row the scroll ended on
+  was the one the footer covered. The row the footer occupies is now reserved:
+  the panel ends above it at every height, and the wheel and Tab reach the rest.

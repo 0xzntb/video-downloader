@@ -539,6 +539,14 @@ class ViddlApp(App):
         width: 86;
         max-width: 98%;
         height: auto;
+        /* A window shorter than the panel scrolls the panel's own contents
+           instead of letting the panel run on under the footer: the docked
+           footer does not shorten a screen's content box, so without this cap
+           the panel kept growing past the last row and drew the Download
+           buttons where the footer was. Capped, the border stays on screen and
+           the rows that do not fit are one wheel notch away. */
+        max-height: 100%;
+        overflow-y: auto;
         border: round $primary;
         padding: 1 2;
         background: $surface;
