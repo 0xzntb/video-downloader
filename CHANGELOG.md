@@ -120,3 +120,11 @@ next one — so a reader can always tell what they have from what they do not.
   among them — and scrolling could not help, because the row the scroll ended on
   was the one the footer covered. The row the footer occupies is now reserved:
   the panel ends above it at every height, and the wheel and Tab reach the rest.
+- **A narrow window wraps instead of cutting text off.** At forty-four columns
+  and below, a quality row's note ended in an ellipsis, and the buttons —
+  *Change folder* among them — were laid out in a row wider than the panel, so
+  the last ones were not drawn at all. Rows now put the note on a line of its
+  own and break it themselves, the buttons and extras stack, the footer keeps
+  its keys and drops the words, and the link box's example shortens to fit. A
+  panel taller than the window also starts at its first row, so a title is no
+  longer scrolled out of sight by the centring it used to get.

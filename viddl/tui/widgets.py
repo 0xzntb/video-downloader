@@ -7,9 +7,11 @@ plain click, on Enter, and on double click, and keeps arrow keys working.
 
 from __future__ import annotations
 
+import textwrap
 from typing import Any, ClassVar, List, Optional, Sequence, Tuple
 
 from rich.text import Text
+from textual import events
 from textual.binding import BindingType
 from textual.containers import VerticalScroll
 from textual.events import Click
@@ -18,6 +20,18 @@ from textual.widgets import Static
 
 LABEL_WIDTH = 26
 SIZE_WIDTH = 11
+
+#: Below this many cells a row gives up the wide layout — label, size and note
+#: in columns — and draws its parts on separate lines instead. The wide layout
+#: needs about eighty cells before the longest note fits, and a row that does
+#: not fit is elided; on a narrow terminal that is the row being chosen from.
+NARROW_ROW_WIDTH = 60
+
+#: How wide the panel's border, padding and the row's own padding are, from
+#: the terminal's edge to the row's text. Used only to guess before the first
+#: layout, so a row built while the list is mounting still knows roughly how
+#: much room it will have.
+_CHROME_WIDTH = 8
 
 #: What the row under the cursor is marked with (U6). A character rather
 #: than a colour: ``NO_COLOR``, a monochrome terminal and a screen reader
@@ -45,6 +59,11 @@ class ChoiceRow(Static):
         self.row_size = size
         self.row_note = note
         self.is_active = False
+        #: Set by :meth:`_refresh_content`: whether the row is drawn as a block
+        #: of lines because it is too narrow for the wide columns, and the
+        #: width those lines were broken for.
+        self._two_lines = False
+        self._last_width = 0
         self._refresh_content()
 
     @property
@@ -69,32 +88,129 @@ class ChoiceRow(Static):
             return ""
         return str(variables.get(name, ""))
 
+    def _row_width(self) -> int:
+        """The cells this row's text is drawn in.
+
+        Asked of the widget once it is laid out, and of the screen before
+        that: a row built while the list is mounting has no width of its own
+        yet, and assuming the wide layout is how a note used to be cut down
+        to an ellipsis on a narrow terminal.
+        """
+        width = self.size.width or 0
+        if width:
+            return width
+        try:
+            return max(0, min(86, self.app.size.width) - _CHROME_WIDTH)
+        except Exception:
+            # Built before it has an app; the first refresh after mounting
+            # asks the real question.
+            return LABEL_WIDTH + SIZE_WIDTH + 2
+
     def _refresh_content(self) -> None:
         text = Text()
         # The cursor is a mark, not only a background: the row under it has
         # to be findable with colour turned off, which is what NO_COLOR and
         # a monochrome terminal both do (U6).
         text.append(f"{CURSOR_MARK} " if self.is_active else "  ")
-        label = self.row_label
-        if len(label) > LABEL_WIDTH:
-            label = label[: LABEL_WIDTH - 1].rstrip() + "…"
-        text.append(label.ljust(LABEL_WIDTH), style="bold" if self.is_active else "")
         # On the active row the background is $primary, and the theme's own
         # on-primary colour is the readable choice there; elsewhere the size
         # is the scheme's accent (U1).
         size_style = "" if self.is_active else self._theme_colour("size-foreground")
+        muted = self._theme_colour("text-muted")
+        note_style = "italic" if self.is_active or not muted else f"italic {muted}"
+        # Two layouts, and which one is used is the row's own width rather than
+        # the terminal's: a narrow screen puts the note on a line of its own
+        # instead of eliding its end, and a label that outgrows its column is
+        # left whole and wrapped rather than cut down to an ellipsis. Both
+        # halves of that were what a forty-four column window used to lose.
+        self._last_width = self._row_width()
+        self._two_lines = self._last_width < NARROW_ROW_WIDTH
+        self.set_class(self._two_lines, "narrow-row")
+        if self._two_lines:
+            # A plain block of lines, not the wide row's columns: shrinking the
+            # columns to fit would only swap one ellipsis for another. The
+            # lines are broken here rather than left to Rich, because a line
+            # Rich wraps is drawn past the widget's own height and loses the
+            # active row's background halfway down its note.
+            self.update(self._narrow_text(size_style, note_style))
+            return
+        label_width = max(LABEL_WIDTH, len(self.row_label))
+        text.append(
+            self.row_label.ljust(label_width), style="bold" if self.is_active else ""
+        )
         text.append(self.row_size.rjust(SIZE_WIDTH), style=size_style)
         if self.row_note:
-            muted = self._theme_colour("text-muted")
-            note_style = "italic" if self.is_active or not muted else f"italic {muted}"
             text.append("   " + self.row_note, style=note_style)
         self.update(text)
+
+    def _narrow_text(self, size_style: str, note_style: str) -> Text:
+        """The row as lines that each fit: label, then size and note.
+
+        Every break is an explicit newline, so the widget's height matches what
+        is drawn and the highlight covers the whole row. A single word too long
+        for the line is broken rather than left to run off the edge — the same
+        promise the one-line layout makes with an ellipsis, kept properly.
+        """
+        width = max(8, self._row_width())
+        label_style = "bold" if self.is_active else ""
+        first = Text(f"{CURSOR_MARK} " if self.is_active else "  ")
+        label_lines = textwrap.wrap(self.row_label, max(4, width - 2)) or [""]
+        first.append(label_lines[0], style=label_style)
+        # The size stays on the label's line when it still fits there; on a
+        # truly narrow row it moves down beside the note instead of squeezing
+        # the label into a second line on its own.
+        size_beside_label = (
+            len(label_lines) == 1
+            and len(first.plain) + 2 + len(self.row_size) <= width
+        )
+        if size_beside_label:
+            first.append("  " + self.row_size, style=size_style)
+        lines = [first]
+        for chunk in label_lines[1:]:
+            lines.append(Text("  " + chunk, style=label_style))
+
+        prefix = "  "
+        if not size_beside_label:
+            prefix += self.row_size + "  "
+        detail = Text(prefix[:2])
+        if not size_beside_label:
+            detail.append(self.row_size, style=size_style)
+            detail.append("  ")
+        if self.row_note:
+            note_lines = textwrap.wrap(self.row_note, max(4, width - len(prefix)))
+            if note_lines:
+                detail.append(note_lines[0], style=note_style)
+                lines.append(detail)
+                for chunk in note_lines[1:]:
+                    lines.append(Text("  " + chunk, style=note_style))
+        elif not size_beside_label:
+            # A row with no note has nothing to draw on the second line unless
+            # the size had to move there.
+            lines.append(detail)
+        combined = lines[0]
+        for line in lines[1:]:
+            combined.append("\n")
+            combined.append(line)
+        return combined
 
     def on_mount(self) -> None:
         # The theme is only reachable once the row is on screen, and the choice
         # is made on the home screen, so every row here is built after it: this
         # is where its colours are read (U1).
         self._refresh_content()
+
+    def on_resize(self, event: events.Resize) -> None:
+        """Redraw when the row's width changes, which is when its lines do.
+
+        Not only when it crosses into the narrow layout: a row first built
+        before it was laid out guessed its width, and the lines it broke for
+        that guess have to be broken again for the real one.
+        """
+        if (
+            event.size.width != self._last_width
+            or self._two_lines != (event.size.width < NARROW_ROW_WIDTH)
+        ):
+            self._refresh_content()
 
     def set_active(self, active: bool) -> None:
         if active != self.is_active:

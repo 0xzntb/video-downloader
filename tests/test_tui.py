@@ -3796,6 +3796,79 @@ async def test_a_short_window_scrolls_the_panel_instead_of_the_footer_covering_i
 
 
 @pytest.mark.asyncio
+async def test_a_narrow_window_wraps_the_rows_and_stacks_the_buttons(tmp_path):
+    """At forty-four columns nothing is cut off at the panel's edge.
+
+    The wide layout puts a label, a right-aligned size and a note in columns,
+    and a row that does not fit ends in an ellipsis; the buttons are one row
+    that Textual cuts rather than wraps. On a narrow terminal both are wrong:
+    the note of the row being chosen from loses its end, and the last buttons
+    -- Change folder among them -- are simply not on screen. So the row breaks
+    its own lines and the buttons stack, and every piece of text is whole.
+    """
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(44, 20)) as pilot:
+        await settle(pilot)
+        screen = app.screen
+        assert isinstance(screen, OptionsScreen)
+        assert screen.has_class("narrow")
+        panel = screen.query_one("#options-panel")
+
+        rows = list(screen.query(ChoiceRow))
+        assert rows
+        for row in rows:
+            assert row.has_class("narrow-row")
+            text = str(row.render())
+            # The whole note is there, not an ellipsis where its end was. The
+            # row breaks it across lines itself, so the lines are joined back
+            # up before asking.
+            assert row.row_note in " ".join(text.split())
+            assert "…" not in text
+            # Every line is one the row broke itself: the widget is exactly as
+            # tall as its text, so nothing is soft-wrapped past the edge.
+            assert row.virtual_size.height == len(text.splitlines())
+            assert row.region.right <= panel.region.right
+
+        # The buttons are one under the other, each inside the panel's width.
+        shown = [
+            button
+            for button in screen.query(".buttons Button")
+            if not button.has_class("hidden")
+        ]
+        assert len(shown) > 1
+        for button in shown:
+            assert button.region.right <= panel.region.right
+            assert button.region.width > 0
+        assert len({button.region.x for button in shown}) == 1
+
+        # The footer keeps the keys and drops the words, which is the only way
+        # a one-row bar can say all of them in forty-four columns.
+        keys = list(screen.query("FooterKey"))
+        assert keys
+        assert all(not getattr(key, "description", "") for key in keys)
+
+        # The key page starts at its first row, so its heading is not scrolled
+        # out of sight by the centring that a too-tall panel gets.
+        await pilot.press("f1")
+        await settle(pilot)
+        help_panel = app.screen.query_one("#help-panel")
+        assert help_panel.scroll_y == 0
+        assert app.screen.query_one("#brand", Static).region.y >= help_panel.region.y
+
+    # The wide side of it: the same screen at a hundred columns keeps the
+    # columns, the single row of buttons and the footer's descriptions.
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        screen = app.screen
+        assert not screen.has_class("narrow")
+        assert any(
+            getattr(key, "description", "") for key in screen.query("FooterKey")
+        )
+        assert all(not row.has_class("narrow-row") for row in screen.query(ChoiceRow))
+
+
+@pytest.mark.asyncio
 async def test_a_failed_download_can_be_tried_again(tmp_path):
     class CountingFailingJob(FailingJob):
         made: ClassVar[list] = []

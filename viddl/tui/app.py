@@ -33,7 +33,7 @@ from typing import Any, Callable, ClassVar, List, Optional, Tuple, cast
 from urllib.parse import urlsplit
 
 from rich.markup import escape
-from textual import work
+from textual import events, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -99,6 +99,19 @@ _EMPTY_LABEL = "No link yet — try https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 _LINK_LABEL = (
     "Paste a link (or several, separated by spaces) — or type a name to search for"
 )
+
+#: The example in the empty link box, and the short form for a narrow one. A
+#: placeholder is drawn on one line and clipped without an ellipsis, so a full
+#: address in a forty-four column window reads as a link with its end missing;
+#: the short form says what goes in the box instead of showing half of it.
+_LINK_PLACEHOLDER = "https://www.youtube.com/watch?v=…"
+_NARROW_LINK_PLACEHOLDER = "Paste a link…"
+
+#: Below this many columns a screen lays its buttons and toggles out one under
+#: the other. Measured on the qualities screen: eight buttons of their own
+#: width need about eighty columns, and a row that does not fit is not wrapped
+#: by Textual — it is simply cut off at the panel's edge.
+NARROW_WIDTH = 60
 
 
 def _update_engine(engine: Engine, **kwargs: Any) -> Tuple[Optional[Tool], Tool]:
@@ -730,6 +743,15 @@ class ViddlApp(App):
         text-overflow: ellipsis;
     }
 
+    /* On a narrow screen the row draws its label, size and note on separate
+       lines instead (ChoiceRow decides, from the row's own width), so it is as
+       tall as it needs and nothing is left to elide. */
+    .choice-row.narrow-row {
+        height: auto;
+        text-wrap: wrap;
+        text-overflow: clip;
+    }
+
     .choice-row:hover {
         background: $primary 25%;
     }
@@ -825,6 +847,42 @@ class ViddlApp(App):
 
     .hidden {
         display: none;
+    }
+
+    /* A narrow window stacks the controls. A row of buttons wider than the
+       panel is not wrapped by Textual — it is cut off at the edge, and on the
+       qualities screen that costs the last buttons: Change folder, Record from
+       the start and Back. One button per line is taller, but the panel already
+       scrolls when it does not fit, and nothing is out of reach. */
+    .narrow .buttons {
+        layout: vertical;
+        height: auto;
+        align: center middle;
+    }
+
+    .narrow .buttons Button {
+        width: 1fr;
+        min-width: 0;
+        margin: 0 0 1 0;
+    }
+
+    /* The extras are a row of chips too, and three of them beside their label
+       run past a forty-four column panel. Stacked, every one is readable. */
+    .narrow #extras-row {
+        layout: vertical;
+        height: auto;
+    }
+
+    .narrow .extra-toggle {
+        width: 1fr;
+        margin: 0;
+    }
+
+    /* A key with no description is only as wide as its glyphs — the padding
+       the key style asks for is drawn inside a box that no longer has room for
+       it — so the gap between keys comes from a margin instead. */
+    .narrow FooterKey {
+        margin-right: 1;
     }
 
     /* The key page (U5). Narrower than the screens behind it, because it is
@@ -1266,6 +1324,45 @@ class ViddlScreen(Screen):
 
     app = app_getter(ViddlApp)
 
+    def on_resize(self, event: events.Resize) -> None:
+        """Say whether this screen is narrow enough to stack its controls.
+
+        And put the panel back at the top: Textual centres a container's
+        contents, which on a window too small for the panel scrolls the top of
+        it out of sight — the home screen's title, the help page's "Keys"
+        heading. A page that does not fit starts at its first row, where its
+        first word is.
+        """
+        self.set_class(event.size.width < NARROW_WIDTH, "narrow")
+        self.call_after_refresh(self._settle_the_window)
+
+    def _settle_the_window(self) -> None:
+        """Put the panel at its first row, and rebuild the footer if it moved."""
+        for panel in self.query(".panel"):
+            panel.scroll_home(animate=False)
+        # The footer's words are decided when it is built, so a window that has
+        # just become narrow (or wide) needs it built again.
+        footer = self.query(ViddlFooter).first()
+        if footer is not None:
+            footer.refresh(recompose=True)
+
+
+class ViddlFooter(Footer):
+    """The key bar, with the words left off a narrow window.
+
+    ``Footer`` draws each key and its description as one piece of text, so a
+    stylesheet cannot hide half of it. The description is dropped before the
+    key is built instead: the keys are what the bar is for, and a bar that ends
+    in "Choo" has lost one of them to a word nobody could finish reading.
+    """
+
+    def compose(self) -> ComposeResult:
+        narrow = self.app.size.width < NARROW_WIDTH
+        for widget in super().compose():
+            if narrow and getattr(widget, "description", ""):
+                widget.description = ""
+            yield widget
+
 
 class HomeScreen(ViddlScreen):
     """Screen 1: paste a link."""
@@ -1291,7 +1388,7 @@ class HomeScreen(ViddlScreen):
     clipboard_link = ""
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="home-panel"):
+        with Vertical(id="home-panel", classes="panel"):
             yield Static(f"{APP_TITLE}", id="brand")
             yield Static(
                 "Download a video or a song by pasting a link or typing its name.",
@@ -1300,10 +1397,7 @@ class HomeScreen(ViddlScreen):
             # The empty state lives in this row (U8): what a link looks like,
             # replaced by the instruction at the first character.
             yield Static(_LINK_LABEL, id="field-label", classes="field-label")
-            yield Input(
-                placeholder="https://www.youtube.com/watch?v=…",
-                id="url-input",
-            )
+            yield Input(placeholder=_LINK_PLACEHOLDER, id="url-input")
             yield Static("", id="clipboard-offer")
             yield ThemeRow(id="theme-row")
             with Horizontal(classes="buttons"):
@@ -1316,7 +1410,16 @@ class HomeScreen(ViddlScreen):
                 yield Button("Update engine", id="update-engine")
                 yield Button("Quit", id="quit")
             yield Static("", id="engine-status")
-        yield Footer()
+        yield ViddlFooter()
+
+    def on_resize(self, event: events.Resize) -> None:
+        super().on_resize(event)
+        # An example that fits, rather than one clipped at the panel's edge.
+        self.query_one("#url-input", Input).placeholder = (
+            _NARROW_LINK_PLACEHOLDER
+            if event.size.width < NARROW_WIDTH
+            else _LINK_PLACEHOLDER
+        )
 
     def on_mount(self) -> None:
         # Only an old engine has an update worth offering (F3): on a current
@@ -1604,7 +1707,7 @@ class FolderScreen(ViddlScreen):
     ]
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="folder-panel"):
+        with Vertical(id="folder-panel", classes="panel"):
             yield Static("Where should downloads go?", id="folder-heading")
             # One line, not two: the panel is a fixed 86 columns, so a longer
             # sentence strands its last word and reads like a stray label.
@@ -1620,7 +1723,7 @@ class FolderScreen(ViddlScreen):
                 "To keep a folder between runs: viddl --set download-dir <folder>",
                 id="folder-note",
             )
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         field = self.query_one("#folder-input", Input)
@@ -1744,7 +1847,7 @@ class LinksScreen(ViddlScreen):
         self.links: List[str] = list(links or [])
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="options-panel"):
+        with Vertical(id="options-panel", classes="panel"):
             yield Static("Several links", id="options-heading")
             yield Static("", id="options-status")
             yield Input(
@@ -1758,7 +1861,7 @@ class LinksScreen(ViddlScreen):
                 yield Button("Clear", id="clear")
                 yield Button("Back", id="back")
             yield Static("", id="options-note")
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         self.render_rows()
@@ -1923,7 +2026,7 @@ class OptionsScreen(ViddlScreen):
     ]
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="options-panel"):
+        with Vertical(id="options-panel", classes="panel"):
             yield Static("", id="options-heading")
             yield Static("Looking up the link…", id="options-status")
             # What a live stream means for this download (F12). Its own line,
@@ -1955,7 +2058,7 @@ class OptionsScreen(ViddlScreen):
                 yield Button("Stop looking", id="stop-probe")
                 yield Button("Back", id="back")
             yield Static("", id="options-note")
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         self.query_one("#get-ffmpeg", Button).add_class("hidden")
@@ -2703,7 +2806,7 @@ class PlaylistScreen(ViddlScreen):
         self._checked: set = set()
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="options-panel"):
+        with Vertical(id="options-panel", classes="panel"):
             yield Static("", id="options-heading")
             yield Static("Looking up the videos in this playlist…", id="options-status")
             yield ChoiceList(id="choices")
@@ -2713,7 +2816,7 @@ class PlaylistScreen(ViddlScreen):
                 yield Button("None", id="none")
                 yield Button("Back", id="back")
             yield Static("", id="options-note")
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         self.query_one("#download", Button).disabled = True
@@ -2892,14 +2995,14 @@ class DownloadScreen(ViddlScreen):
     _painted = False
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="download-panel"):
+        with Vertical(id="download-panel", classes="panel"):
             yield Static("", id="download-heading")
             yield Static("Getting ready…", id="download-status")
             yield ProgressBar(total=100, show_eta=False, id="download-bar")
             yield Static("", id="download-detail")
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         option = self.app.state.option
@@ -3370,7 +3473,7 @@ class StoppedScreen(ViddlScreen):
         self.is_live = is_live
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="stopped-panel"):
+        with Vertical(id="stopped-panel", classes="panel"):
             yield Static("Stopped", id="brand")
             yield Static("", id="stopped-message")
             with Horizontal(classes="buttons"):
@@ -3379,7 +3482,7 @@ class StoppedScreen(ViddlScreen):
                 if self.kept_files():
                     yield Button("Discard", id="discard")
                 yield Button("Start over", id="again")
-        yield Footer()
+        yield ViddlFooter()
 
     def kept_files(self) -> list:
         """The half-finished files on disk, if the job knows of any."""
@@ -3498,7 +3601,7 @@ class ResultScreen(ViddlScreen):
         self.already_had = already_had
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="result-panel"):
+        with Vertical(id="result-panel", classes="panel"):
             if self.error is not None:
                 yield Static("Download failed", id="brand")
                 yield Static("", id="result-path")
@@ -3523,7 +3626,7 @@ class ResultScreen(ViddlScreen):
                     yield Button("Show in folder", id="reveal")
                     yield Button("Download another", id="again")
                     yield Button("Quit", id="quit")
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         if self.error is not None:
@@ -3688,7 +3791,7 @@ class RecentScreen(ViddlScreen):
     ]
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="recent-panel"):
+        with Vertical(id="recent-panel", classes="panel"):
             yield Static("Recent downloads", id="brand")
             yield Static("", classes="sub", id="recent-sub")
             yield ChoiceList(id="choices")
@@ -3698,7 +3801,7 @@ class RecentScreen(ViddlScreen):
                 yield Button("Copy path", id="copy")
                 yield Button("Back", id="back")
             yield Static("", id="recent-note")
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         self.entries = list(self.app.services.recent())
@@ -3868,7 +3971,7 @@ class QueueResultScreen(ViddlScreen):
         return [item.path for item in self.summary.items if item.path is not None]
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="result-panel"):
+        with Vertical(id="result-panel", classes="panel"):
             yield Static("", id="brand")
             yield Static("", classes="sub", id="result-sub")
             yield Static("", id="result-path")
@@ -3880,7 +3983,7 @@ class QueueResultScreen(ViddlScreen):
                     yield Button("Open folder", id="open")
                     yield Button("Copy paths", id="copy")
                 yield Button("Done", id="again")
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         summary = self.summary
@@ -4000,18 +4103,24 @@ class HelpScreen(ViddlScreen):
         self.here = list(here or [])
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="help-panel"):
+        with Vertical(id="help-panel", classes="panel"):
             yield Static("Keys", id="brand")
             with VerticalScroll(id="help-list"):
                 yield Static("", id="help-text")
             yield Static(
                 "F1 or ? opens this page; Esc closes it.", id="help-hint"
             )
-        yield Footer()
+        yield ViddlFooter()
 
     def on_mount(self) -> None:
         self.query_one("#help-text", Static).update(
             _plain(_help_text(self.everywhere, self.here))
+        )
+        # A panel whose contents are taller than the window is laid out
+        # centred, and centring a page that overflows scrolls its top row —
+        # the "Keys" heading — out of sight. The page reads from the top.
+        self.call_after_refresh(
+            self.query_one("#help-panel").scroll_home, animate=False
         )
 
     def action_close(self) -> None:
