@@ -30,6 +30,12 @@ const PAGE = path.join(__dirname, '..', 'viddl', 'web_ui');
 const SAVED_URL = 'https://www.youtube.com/watch?v=abc123';
 const SAVED_PATH = 'C:\\Users\\you\\Downloads\\Killing Time [abc123].mp4';
 const CHOSEN_FOLDER = 'D:\\Videos\\Kept Here';
+//: The folder the page starts on, as `api/folder` answers it.
+const DEFAULT_FOLDER = 'C:\\Users\\you\\Downloads';
+//: What the computer's own folder chooser answers when the page asks for it.
+//: Accented on purpose: the answer is UTF-8 all the way to this string, and a
+//: folder that arrives with replacement characters is a different folder.
+const BROWSED_FOLDER = 'E:\\Letöltések\\Videók';
 
 const FILES = {
   '/': 'index.html',
@@ -137,9 +143,15 @@ function readBody(request, then) {
  * `looked` is what the page asked the server to look up, so the test can say
  * the click sent the row's link rather than merely that something rendered.
  */
-function serve() {
+function serve(options = {}) {
   const looked = [];
-  let folder = 'C:\\Users\\you\\Downloads';
+  //: One entry per *Browse…* click — ``chosen`` or ``cancelled`` — so the test
+  //: can say the dialog was asked for rather than a path typed into the box.
+  const browsed = [];
+  //: A person who closes the dialog instead of picking a folder answers
+  //: nothing, and nothing is the answer the page has to leave alone.
+  const browseChooses = !options.browseCancelled;
+  let folder = DEFAULT_FOLDER;
   const server = http.createServer((request, response) => {
     const address = request.url.split('?')[0];
     if (request.method === 'GET' && FILES[address]) {
@@ -157,6 +169,23 @@ function serve() {
       return readBody(request, (body) => {
         folder = body.path;
         answer(response, 200, JSON.stringify({ path: folder, remembered: true }));
+      });
+    }
+    if (request.method === 'POST' && address === '/api/folder/browse') {
+      // The real server opens this computer's folder chooser here; the fixture
+      // answers as the dialog would once somebody had picked a folder — or
+      // closed it, which changes nothing.
+      return readBody(request, () => {
+        browsed.push(browseChooses ? 'chosen' : 'cancelled');
+        if (!browseChooses) {
+          return answer(response, 200, JSON.stringify({ cancelled: true }));
+        }
+        folder = BROWSED_FOLDER;
+        answer(
+          response,
+          200,
+          JSON.stringify({ path: folder, remembered: true, cancelled: false })
+        );
       });
     }
     if (request.method === 'POST' && address === '/api/lookup') {
@@ -184,6 +213,7 @@ function serve() {
       resolve({
         url: `http://127.0.0.1:${server.address().port}/`,
         looked,
+        browsed,
         close: () => new Promise((done) => server.close(done)),
       });
     });
@@ -271,6 +301,84 @@ test('a chosen folder is the folder the page starts on after a reload', async ()
     );
     // Both the summary a reader sees and the box it would be edited in.
     assert.strictEqual(await page.locator('#folder-input').inputValue(), CHOSEN_FOLDER);
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});
+
+test('Browse… opens the folder chooser and keeps what it answers', async () => {
+  const site = await serve();
+  const { browser, page } = await open(site);
+  try {
+    await page.locator('#where summary').click();
+    await page.click('#folder-browse');
+
+    // The summary, the box and the panel agree with the folder the chooser
+    // answered — and the panel closes, the way it does after *Use it*.
+    await page.waitForFunction(
+      (wanted) => document.querySelector('#folder-path').textContent === wanted,
+      BROWSED_FOLDER,
+      { timeout: 5000 }
+    );
+    assert.strictEqual(await page.locator('#folder-input').inputValue(), BROWSED_FOLDER);
+    assert.strictEqual(await page.locator('#where').evaluate((box) => box.open), false);
+    assert.match(await page.locator('#status').textContent(), /remembered for next time/);
+    // One request, and it asked the server to open the dialog: a typed path
+    // never reaches this endpoint.
+    assert.deepStrictEqual(site.browsed, ['chosen']);
+    assert.strictEqual(await page.locator('#folder-browse').isEnabled(), true);
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});
+
+test('closing the folder chooser leaves the folder unchanged', async () => {
+  const site = await serve({ browseCancelled: true });
+  const { browser, page } = await open(site);
+  try {
+    // The page has asked where it saves before anything is clicked.
+    await page.waitForFunction(
+      (wanted) => document.querySelector('#folder-path').textContent === wanted,
+      DEFAULT_FOLDER,
+      { timeout: 5000 }
+    );
+    await page.locator('#where summary').click();
+    await page.click('#folder-browse');
+    await page.waitForFunction(
+      () => document.querySelector('#folder-status').textContent.includes('No folder'),
+      undefined,
+      { timeout: 5000 }
+    );
+
+    // Nothing moved: the summary, the box and the open panel are as they were,
+    // and the page said so rather than looking like a click that did nothing.
+    assert.strictEqual(await page.locator('#folder-path').textContent(), DEFAULT_FOLDER);
+    assert.strictEqual(await page.locator('#folder-input').inputValue(), DEFAULT_FOLDER);
+    assert.strictEqual(await page.locator('#where').evaluate((box) => box.open), true);
+    assert.deepStrictEqual(site.browsed, ['cancelled']);
+    assert.strictEqual(await page.locator('#folder-browse').isEnabled(), true);
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});
+
+test('Ctrl+S opens the folder chooser from the keyboard', async () => {
+  const site = await serve();
+  const { browser, page } = await open(site);
+  try {
+    // The link box has the focus before anything is clicked, and the command
+    // still arrives — it is a command, not a letter typed into the box.
+    await page.keyboard.press('Control+s');
+    await page.waitForFunction(
+      (wanted) => document.querySelector('#folder-path').textContent === wanted,
+      BROWSED_FOLDER,
+      { timeout: 5000 }
+    );
+    assert.deepStrictEqual(site.browsed, ['chosen']);
+    assert.strictEqual(await page.locator('#link').inputValue(), '');
   } finally {
     await browser.close();
     await site.close();

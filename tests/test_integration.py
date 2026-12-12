@@ -214,7 +214,16 @@ def two_streams(tmp_path: Path, engine: Engine) -> str:
         "0",
         str(folder / "manifest.mpd"),
     )
-    made = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    # ffmpeg names the segment files in the manifest relative to where it is
+    # *run*, not to where the manifest is written. Started from the checkout,
+    # it left ``chunk-stream*.m4s`` and ``init-stream*.m4s`` in the project root
+    # and the little server below had nothing to serve them from, so the
+    # fragments 404'd and the run scribbled on the working tree. Run inside the
+    # folder it is building, and the segments land beside the manifest, in the
+    # temporary folder pytest removes afterwards.
+    made = subprocess.run(
+        command, capture_output=True, text=True, timeout=120, cwd=str(folder)
+    )
     assert made.returncode == 0, made.stderr
     with _serving(folder) as base:
         yield f"{base}/manifest.mpd"

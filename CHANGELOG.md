@@ -39,10 +39,14 @@ next one — so a reader can always tell what they have from what they do not.
   button installs it if it is missing; the copy Viddl installs is verified and
   kept private like the engine.
 - **A folder you can choose before downloading.** The qualities screen says
-  where the file will land, and *Change folder* (or `Ctrl+S`) points the rest
-  of the run at another folder that already exists — rather than starting the
-  app again with a flag, or finding the file somewhere unexpected afterwards.
-  `--download-dir` and `viddl --set download-dir` still say where a run starts.
+  where the file will land, and *Change folder* (or `Ctrl+S`) opens the
+  desktop's own folder chooser — Windows' folder browser, macOS' *Choose
+  folder*, `zenity` or `kdialog` on Linux — and points the rest of the run at
+  what you pick there, rather than starting the app again with a flag or
+  finding the file somewhere unexpected afterwards. A machine with no desktop
+  gets a box to type the path into instead. The choice is remembered for the
+  next run too, exactly as choosing one on the page already was; `--download-dir`
+  and `VIDDL_DOWNLOAD_DIR` still outrank it.
 - **Audio only**, as the original M4A with no re-encode, or as MP3, Opus or FLAC
   at chosen bitrates.
 - **Subtitles, details and cover images** can be ticked on the qualities screen
@@ -73,9 +77,10 @@ next one — so a reader can always tell what they have from what they do not.
   click away, and `/` jumps to the link box while `Esc` backs out. The recent
   list the app's *Recent* screen shows appears under the form — picking a row
   looks its link up again rather than downloading it, and *Copy path* puts the
-  file's address on the clipboard — the save folder can be changed and is
-  remembered in the settings file, and the page follows the system's light or
-  dark scheme until one is pinned.
+  file's address on the clipboard — the save folder can be changed (*Browse…*,
+  or *Ctrl*+*S*, opens the computer's own folder chooser, the same dialog the
+  app opens) and is remembered in the settings file, and the page follows the
+  system's light or dark scheme until one is pinned.
 - **A scriptable path.** `--plain` prints line-by-line progress with no
   full-screen drawing, `--yes` takes the best row without asking, and `--json`
   answers in a shape another program can read. Accents are folded to ASCII so a
@@ -94,9 +99,11 @@ next one — so a reader can always tell what they have from what they do not.
   `TERM=dumb` are obeyed, and the full-screen app has a screen-reader-friendly
   path.
 - **It remembers the useful things and no more.** The last fifty completed
-  downloads, the folder you chose, and settings only if you write the optional
-  config file. A link is written down only when a download of it finishes, since
-  links can carry signed tokens.
+  downloads, and the folder you chose — written into the optional settings file
+  that `--set`, the app and the page share, so whichever chose last is where the
+  next run starts. Other settings are written only if you ask for them. A link is
+  written down only when a download of it finishes, since links can carry signed
+  tokens.
 - **A window title that says how it is going** — percentage, position in a
   playlist and the video's name, cleaned of anything that could reorder or
   escape the title.
@@ -113,6 +120,13 @@ next one — so a reader can always tell what they have from what they do not.
 
 ### Fixed
 
+- **A folder with accents in its name survives the chooser.** The dialog's
+  answer was decoded with the machine's locale while the dialog wrote it in the
+  console's code page — on Windows those are often two different answers — so a
+  folder called `Letöltések\Videók` came back as replacement characters and the
+  download made a new folder beside the one that was picked. The answer is read
+  as UTF-8, and a path that is not an existing folder is refused and handed to
+  the box that takes a typed path instead of to a download.
 - **A short window scrolls instead of hiding its last row.** The footer docks
   over the bottom of the window, but a screen laid its panel out against the
   full height anyway, so on a terminal shorter than roughly 22 rows the panel

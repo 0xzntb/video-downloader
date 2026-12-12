@@ -174,7 +174,7 @@ Nothing is installed system-wide and no configuration files are created.
 | Take a whole playlist, or just some of it | Choose **Choose videos…** on the qualities screen (`p`), or `viddl --plain --playlist --yes <link>` |
 | Add subtitles, details or a cover image | Tick them in the **Extras** row on the qualities screen (`s`, `m`, `t`), or `viddl --extras subs,details,cover <link>` |
 | See what qualities a link has, without downloading | `viddl --list-qualities <link>` |
-| Save somewhere else for one run | **Change folder** on the qualities screen (`Ctrl+S`), or `viddl --download-dir ~/Videos <link>` |
+| Save somewhere else | **Change folder** on the qualities screen (`Ctrl+S`) opens your file manager's folder picker, and the choice is remembered; `viddl --download-dir ~/Videos <link>` does it for one run only |
 | Skip videos you have already downloaded | `viddl --download-archive <link>` (see [What is remembered](#what-is-remembered-between-runs)) |
 | Keep a call, a game or a stream usable while it downloads | `viddl --limit-rate 2M <link>` (see [A slow connection, a busy one, or a proxy](#a-slow-connection-a-busy-one-or-a-proxy)) |
 | Download through a proxy | `viddl --proxy socks5://127.0.0.1:1080 <link>` |
@@ -206,10 +206,13 @@ In the app:
   failure screen `d` opens the details, `c` copies them and `r` tries the same
   link again.
 * **Where the file goes, before it goes there** — the qualities screen says
-  where the next file will land, and **Change folder** (`Ctrl+S`) points the
-  rest of the run at another folder that already exists. The choice is made
-  while nothing is downloading, so it costs no part-file; `viddl --download-dir`
-  and `viddl --set download-dir` are still how a run or every run starts out.
+  where the next file will land, and **Change folder** (`Ctrl+S`) opens your
+  computer's own folder chooser and points the rest of the run at what you
+  pick there. The choice is made while nothing is downloading, so it costs no
+  part-file; a machine with no desktop — an SSH session, a container — has no
+  dialog to open, and then the same button offers a box to type the path into.
+  The folder you pick is written down as `download-dir`, so the next run starts
+  there too; `viddl --download-dir` and `VIDDL_DOWNLOAD_DIR` still outrank it.
 * **Every key, on one page** — press `F1`, or `?` anywhere that is not the link
   box, for the keys that work where you are standing: the whole list, including
   the ones the footer has no room for, gathered from the app itself so it cannot
@@ -708,7 +711,11 @@ rather than disappearing. **Copy path** on a row puts the file's address on the
 clipboard, ready to paste into a file manager or a terminal.
 
 **Where the next file goes.** *Save to*, under the link box, shows the folder
-downloads land in and lets you change it to one that already exists. The choice
+downloads land in and lets you change it to one that already exists. **Browse…**
+— or `Ctrl`+`S` (`Cmd`+`S` on a Mac) from anywhere on the page, the key the app
+uses — opens this computer's own folder chooser: the page is served from the
+machine it downloads on, so it is the same dialog the app's *Change folder*
+button opens, and a path can still be typed in the box beside it. The choice
 is written to the settings file as `download-dir`, the same setting the
 terminal app reads, so the next run starts there too; `--download-dir` and
 `VIDDL_DOWNLOAD_DIR` still outrank it, as the app's own order says. A settings
@@ -932,11 +939,11 @@ it was asked to do. Leave it off, as by default, and every click downloads.
 
 ## Settings (optional)
 
-Viddl works with nothing configured, and that stays the default: no file is
-read, none is written, and every choice is the one the app shipped with. When
-you do want to remember something — a folder on another disk, the quality you
-always take, an archive so repeats are skipped, the colours you can read — one
-command writes it:
+Viddl works with nothing configured, and that stays the default: until you
+choose something, no file is read or written and every choice is the one the
+app shipped with. When you do want to remember something — a folder on another
+disk, the quality you always take, an archive so repeats are skipped, the
+colours you can read — one command writes it:
 
 ```sh
 viddl --set download-dir ~/Videos
@@ -948,9 +955,10 @@ viddl --set notify on
 
 The file is `~/.config/viddl/config.toml` (`$XDG_CONFIG_HOME/viddl/config.toml`
 when that is set, and `%APPDATA%\viddl\config.toml` on Windows), readable only
-by you, and written only by `--set` and `--unset` — a machine that never ran
-either has no file at all. `viddl --unset quality` forgets one preference;
-removing the last one deletes the file, which puts the zero-config default back.
+by you, and written by `--set`, `--unset`, and the folder you pick in the app
+or on the page — a machine where nothing was ever chosen has no file at all.
+`viddl --unset quality` forgets one preference; removing the last one deletes
+the file, which puts the zero-config default back.
 
 | Setting | Values | Flag and variable that override it |
 | --- | --- | --- |

@@ -39,6 +39,7 @@ const folderForm = byId('folder');
 const folderPath = byId('folder-path');
 const folderInput = byId('folder-input');
 const folderSave = byId('folder-save');
+const folderBrowse = byId('folder-browse');
 const folderStatus = byId('folder-status');
 const themeButton = byId('theme');
 const themeName = byId('theme-name');
@@ -705,6 +706,42 @@ folderForm.addEventListener('submit', async (event) => {
   }
 });
 
+/**
+ * Ask the computer serving this page for its own folder chooser.
+ *
+ * The browser cannot browse this machine, so the dialog is opened by the
+ * server — the same window the terminal app's *Change folder* button opens.
+ * The request stays open until the dialog closes, which is why the button says
+ * it is waiting rather than looking stuck.
+ */
+async function browseForFolder() {
+  folderBrowse.disabled = true;
+  folderStatus.textContent = 'Waiting for the folder chooser…';
+  folderStatus.classList.remove('error');
+  try {
+    const answer = await post('api/folder/browse', {});
+    if (answer.cancelled) {
+      folderStatus.textContent = 'No folder was chosen.';
+      return;
+    }
+    paintFolder(answer.path);
+    whereBox.open = false;
+    showStatus(
+      answer.remembered === false
+        ? 'Downloads will be saved to ' + answer.path + ' for now; Viddl could not remember it.'
+        : 'Downloads will be saved to ' + answer.path + ', and remembered for next time.',
+      false
+    );
+  } catch (error) {
+    folderStatus.textContent = error.message;
+    folderStatus.classList.add('error');
+  } finally {
+    folderBrowse.disabled = false;
+  }
+}
+
+folderBrowse.addEventListener('click', browseForFolder);
+
 whereBox.addEventListener('toggle', () => {
   if (whereBox.open) {
     folderStatus.textContent = '';
@@ -746,7 +783,20 @@ steps.forEach((button) => {
 
 /* Keyboard: "/" goes to the box from anywhere, Esc backs out one step. */
 document.addEventListener('keydown', (event) => {
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) {
+  if (event.defaultPrevented || event.altKey) {
+    return;
+  }
+  // Ctrl+S (Cmd+S on a Mac) is the app's own key for the folder the next
+  // download goes to (F13), so the page answers it the same way rather than
+  // leaving it to the browser's Save page. It works while a box has the focus:
+  // it is a command, not a character.
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    whereBox.open = true;
+    browseForFolder();
+    return;
+  }
+  if (event.ctrlKey || event.metaKey) {
     return;
   }
   const target = event.target;

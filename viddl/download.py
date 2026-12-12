@@ -181,13 +181,29 @@ def stop_process_tree(process: subprocess.Popen, force: bool = False) -> None:
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             subprocess.run(command, capture_output=True, timeout=15)
         return
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL if force else signal.SIGTERM)
-    except OSError:
-        # No group of its own (started by someone else, or already gone):
-        # fall back to the process itself.
+    def stop_this_process() -> None:
+        """The fallback: no group of its own, or none to signal."""
         with contextlib.suppress(OSError):
             process.kill() if force else process.terminate()
+
+    # ``os.killpg``, ``os.getpgid`` and ``signal.SIGKILL`` are POSIX-only, and
+    # the standard library's stubs leave them out on Windows — where this code
+    # cannot run, because the branch above has returned. They are looked up with
+    # a default rather than written out so the module type-checks on both, and
+    # a system without a process group falls back to the process itself instead
+    # of raising where the name is missing.
+    killpg = getattr(os, "killpg", None)
+    getpgid = getattr(os, "getpgid", None)
+    if killpg is None or getpgid is None:  # pragma: no cover - POSIX has both
+        stop_this_process()
+        return
+    try:
+        killpg(
+            getpgid(process.pid),
+            getattr(signal, "SIGKILL", signal.SIGTERM) if force else signal.SIGTERM,
+        )
+    except OSError:
+        stop_this_process()
 
 
 @dataclass

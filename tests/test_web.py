@@ -441,6 +441,65 @@ def test_a_folder_that_is_not_there_is_refused(tmp_path, out_dir):
         assert "download-dir" not in config.read().values
 
 
+def test_the_page_can_open_this_computer_s_folder_chooser(tmp_path, out_dir):
+    """*Browse…* opens the same dialog the terminal app opens (F13)."""
+    # An accented name on purpose: the answer crosses JSON as UTF-8, and a
+    # folder that arrives with replacement characters is a different folder.
+    chosen = tmp_path / "Letöltések"
+    chosen.mkdir()
+    asked = []
+    with serving(
+        probe=FakeProbe(),
+        make_job=FakeJob,
+        downloads_dir=lambda: out_dir,
+        picker=lambda start: asked.append(start) or (chosen, ""),
+    ) as (_server, client):
+        answer = client.post(client.api("folder/browse"), {})
+        assert answer.status == 200
+        assert answer.json() == {
+            "path": str(chosen),
+            "remembered": True,
+            "cancelled": False,
+        }
+        # The dialog opens on the folder in force, so the current one is one
+        # click away rather than a place to walk to again.
+        assert asked == [out_dir]
+        assert client.get(client.api("folder")).json()["path"] == str(chosen)
+        # Remembered like a typed folder is: the terminal reads the same setting.
+        stored = config.read().values.get("download-dir")
+        assert stored is not None and Path(stored).resolve() == chosen.resolve()
+
+
+def test_closing_the_page_s_chooser_leaves_the_folder_alone(tmp_path, out_dir):
+    with serving(
+        probe=FakeProbe(),
+        make_job=FakeJob,
+        downloads_dir=lambda: out_dir,
+        picker=lambda start: (None, ""),
+    ) as (_server, client):
+        answer = client.post(client.api("folder/browse"), {})
+        assert answer.status == 200
+        assert answer.json()["cancelled"] is True
+        assert client.get(client.api("folder")).json()["path"] == str(out_dir)
+        assert "download-dir" not in config.read().values
+
+
+def test_a_chooser_that_cannot_open_is_explained(tmp_path, out_dir):
+    """No desktop on this machine: the page says so and the box stays usable."""
+    with serving(
+        probe=FakeProbe(),
+        make_job=FakeJob,
+        downloads_dir=lambda: out_dir,
+        picker=lambda start: (None, "There is no folder chooser on this computer."),
+    ) as (_server, client):
+        answer = client.post(client.api("folder/browse"), {})
+        assert answer.status == 400
+        problem = answer.json()["error"]
+        assert "no folder chooser" in problem["message"]
+        assert problem["hint"]
+        assert client.get(client.api("folder")).json()["path"] == str(out_dir)
+
+
 def test_the_page_is_not_cacheable_and_not_framable(out_dir):
     with serving(probe=FakeProbe(), make_job=FakeJob, downloads_dir=lambda: out_dir) as (_, client):
         answer = client.get(client.page())

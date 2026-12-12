@@ -495,6 +495,22 @@ def download_dir() -> Optional[Path]:
         return None
 
 
+def remember_download_dir(path: Path) -> bool:
+    """Store a chosen folder as this machine's download folder, or say it did not stick (F13).
+
+    This is the ``download-dir`` that ``viddl --set download-dir`` writes, so
+    the app, the page and the command line all start in the folder chosen last,
+    whichever of them chose it. A settings file that cannot be written is not a
+    reason to refuse a folder that exists: the caller saves there for the rest
+    of the run and says the choice was not kept.
+    """
+    try:
+        set_value("download-dir", str(path))
+    except (OSError, ValueError):
+        return False
+    return True
+
+
 def quality() -> str:
     """The quality ``--plain`` uses when the flag is silent, or ``""`` (F13)."""
     asked = _asked(ENV_QUALITY)

@@ -21,6 +21,7 @@ import pytest
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Input, Static
 
+from viddl import config
 from viddl.download import DownloadCancelled, ProbeCancelled, Progress
 from viddl.engine import Tool, ToolError
 from viddl.extras import Extras
@@ -395,6 +396,27 @@ async def wait_for(pilot, event: threading.Event, timeout: float = 5.0) -> bool:
 def shown(screen, selector: str) -> str:
     """The plain text a Static widget is currently displaying."""
     return str(screen.query_one(selector).render())
+
+
+def no_chooser(monkeypatch, problem: str = "There is no folder chooser on this computer."):
+    """Say this machine has no folder chooser, so the typed box is the way in.
+
+    A test suite must never open a real dialog on the machine running it (F13),
+    and this is also the answer an SSH session gets.
+    """
+    monkeypatch.setattr(
+        "viddl.folderpick.choose_folder", lambda start=None: (None, problem)
+    )
+
+
+def chooser_that_returns(monkeypatch, folder: Path) -> list:
+    """Stand in for the desktop's chooser: it was opened here, it answered that."""
+    asked: list = []
+    monkeypatch.setattr(
+        "viddl.folderpick.choose_folder",
+        lambda start=None: asked.append(start) or (folder, ""),
+    )
+    return asked
 
 
 def row_index_of(screen, key: str) -> int:
@@ -1111,16 +1133,67 @@ async def test_the_note_says_where_the_file_will_land(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_the_folder_can_be_chosen_before_the_download(tmp_path):
-    """Where the file goes is a choice here, not only a command-line flag (F13)."""
+async def test_change_folder_opens_the_desktop_chooser(tmp_path, monkeypatch):
+    """The button opens the file manager, and its answer is the folder (F13)."""
     target = tmp_path / "Videos"
     target.mkdir()
+    asked = chooser_that_returns(monkeypatch, target)
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        await pilot.click("#change-folder")
+        await settle(pilot)
+
+        # The dialog was opened on the folder in force, so the current one is
+        # one click away rather than a place to walk to again.
+        assert asked == [tmp_path / "Downloads"]
+        assert app.save_dir == target
+        # The qualities screen is still the screen: a folder is a sentence on it
+        # rather than a step of the flow.
+        assert isinstance(app.screen, OptionsScreen)
+        assert str(target) in shown(app.screen, "#options-note")
+        # And the choice outlives the window: it is written as the same
+        # ``download-dir`` the page and --set write, so the next run starts
+        # there rather than in the folder the app was started with.
+        stored = config.read().values.get("download-dir")
+        assert stored is not None and Path(stored).resolve() == target.resolve()
+
+        # And the file itself lands in the chosen folder, not only in the
+        # sentence that describes where it will go.
+        await pilot.click("#download")
+        await settle(pilot, rounds=20)
+        assert app.state.saved_path is not None
+        assert app.state.saved_path.parent == target
+
+
+@pytest.mark.asyncio
+async def test_closing_the_chooser_changes_nothing(tmp_path, monkeypatch):
+    """A closed dialog is not an error, and not a new folder (F13)."""
+    monkeypatch.setattr("viddl.folderpick.choose_folder", lambda start=None: (None, ""))
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        await pilot.click("#change-folder")
+        await settle(pilot)
+
+        assert app.save_dir is None
+        assert isinstance(app.screen, OptionsScreen)
+        assert app.downloads_dir() == tmp_path / "Downloads"
+        assert "download-dir" not in config.read().values
+
+
+@pytest.mark.asyncio
+async def test_without_a_chooser_the_path_is_typed(tmp_path, monkeypatch):
+    """An SSH session has no dialog, so the box is still the way through (F13)."""
+    target = tmp_path / "Videos"
+    target.mkdir()
+    no_chooser(monkeypatch)
     app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
     async with app.run_test(size=(100, 32)) as pilot:
         await settle(pilot)
         await pilot.press("ctrl+s")
-        await settle(pilot)
-        assert isinstance(app.screen, FolderScreen)
+        assert await wait_for_screen(pilot, FolderScreen)
+        assert "no folder chooser" in shown(app.screen, "#folder-status")
 
         app.screen.query_one("#folder-input", Input).value = str(target)
         await pilot.press("enter")
@@ -1131,9 +1204,10 @@ async def test_the_folder_can_be_chosen_before_the_download(tmp_path):
         assert isinstance(app.screen, OptionsScreen)
         assert str(target) in shown(app.screen, "#options-note")
         assert app.downloads_dir() == target
+        # A typed path is remembered exactly like a picked one.
+        stored = config.read().values.get("download-dir")
+        assert stored is not None and Path(stored).resolve() == target.resolve()
 
-        # And the file itself lands in the chosen folder, not only the sentence
-        # that describes where it will go.
         await pilot.click("#download")
         await settle(pilot, rounds=20)
         assert app.state.saved_path is not None
@@ -1141,13 +1215,14 @@ async def test_the_folder_can_be_chosen_before_the_download(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_a_folder_that_is_not_there_is_refused(tmp_path):
+async def test_a_folder_that_is_not_there_is_refused(tmp_path, monkeypatch):
     """A typed path that is not a folder costs a sentence, not a download (F13)."""
+    no_chooser(monkeypatch)
     app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
     async with app.run_test(size=(100, 32)) as pilot:
         await settle(pilot)
         await pilot.press("ctrl+s")
-        await settle(pilot)
+        assert await wait_for_screen(pilot, FolderScreen)
 
         app.screen.query_one("#folder-input", Input).value = str(tmp_path / "nowhere")
         await pilot.press("enter")
@@ -1171,15 +1246,15 @@ def test_a_path_that_cannot_be_read_is_not_a_folder(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_the_folder_screen_refuses_what_is_not_a_folder(tmp_path):
+async def test_the_folder_screen_refuses_what_is_not_a_folder(tmp_path, monkeypatch):
     """A name, or a path that only goes part of the way, is said out loud (F13)."""
+    no_chooser(monkeypatch)
     app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
     async with app.run_test(size=(100, 32)) as pilot:
         await settle(pilot)
         # The button, rather than the key: it is what the mouse reaches for.
         await pilot.click("#change-folder")
-        await settle(pilot)
-        assert isinstance(app.screen, FolderScreen)
+        assert await wait_for_screen(pilot, FolderScreen)
 
         field = app.screen.query_one("#folder-input", Input)
         field.value = ""
@@ -3699,6 +3774,10 @@ async def test_a_key_keeps_the_meaning_the_focused_list_gives_it(tmp_path):
         assert page.count("Enter") == 1, "a key listed under two meanings"
         # `d` still starts the download: nothing shadows it.
         assert rows["d"] == "Download"
+        # The folder chooser is reachable by key, and the page names the window
+        # it opens: "Save to" described the sentence on the screen rather than
+        # the file manager the key brings up (F13, U5).
+        assert rows["Ctrl+S"] == "Change folder"
 
 
 @pytest.mark.asyncio

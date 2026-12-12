@@ -141,9 +141,16 @@ def test_finds_yt_dlp_that_is_already_installed(tmp_path, monkeypatch):
     assert tool.command("--version")[-1] == "--version"
 
 
-def test_finds_viddls_own_copy_first(tmp_path):
+def test_finds_viddls_own_copy_first(tmp_path, monkeypatch):
+    """Viddl's own copy is found — with no real yt-dlp on this machine to ask.
+
+    Every copy that runs is asked its version and the newest wins (R4), so a
+    yt-dlp installed on the machine running the suite would be the answer here
+    instead of the copy the test just made.
+    """
     home = tmp_path / "app"
     make_shim(home / "bin", "yt-dlp", "2000.01.01")
+    no_system_tools(monkeypatch)
     tool = Engine(home=home).find_ytdlp()
     assert tool is not None
     assert tool.origin == "viddl"
@@ -209,6 +216,9 @@ def test_ensure_only_downloads_once(tmp_path, monkeypatch):
 
     monkeypatch.setattr(engine_mod, "download_to", as_download(body))
     patch_checksums(monkeypatch)
+    # An engine already on this machine would mean nothing is ever downloaded,
+    # which is the opposite of what this test is about (R4).
+    no_system_tools(monkeypatch)
     engine = Engine(home=tmp_path / "app")
     first = engine.ensure_ytdlp()
     second = engine.ensure_ytdlp()
@@ -216,7 +226,10 @@ def test_ensure_only_downloads_once(tmp_path, monkeypatch):
     assert len(calls) == 1
 
 
-def test_ensure_refuses_to_download_when_asked_not_to(tmp_path):
+def test_ensure_refuses_to_download_when_asked_not_to(tmp_path, monkeypatch):
+    # Nothing installed *here*: a yt-dlp on the machine would be a copy it can
+    # use, and there would be nothing to refuse (R4).
+    no_system_tools(monkeypatch)
     with pytest.raises(ToolError) as caught:
         Engine(home=tmp_path / "app").ensure_ytdlp(allow_download=False)
     assert "not installed" in caught.value.message
@@ -1487,6 +1500,10 @@ def test_the_installed_hash_is_recorded_and_a_swap_is_noticed(tmp_path, monkeypa
 
     monkeypatch.setattr(engine_mod, "download_to", as_download(body))
     patch_checksums(monkeypatch)
+    # ``report()`` reads whichever copy is newest, so a real yt-dlp on this
+    # machine would be the one it talks about — after the swap below, Viddl's
+    # own copy is the older one and the note would never appear (R4).
+    no_system_tools(monkeypatch)
 
     engine = Engine(home=tmp_path / "app")
     engine.install_ytdlp()

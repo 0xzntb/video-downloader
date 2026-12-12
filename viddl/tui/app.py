@@ -42,7 +42,7 @@ from textual.getters import app as app_getter
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Input, ProgressBar, Static
 
-from .. import APP_TITLE, __version__, appdata, errors, search
+from .. import APP_TITLE, __version__, appdata, errors, folderpick, search
 from .. import clipboard as clipboard_mod
 from .. import config as config_mod
 from .. import cookies as cookies_mod
@@ -963,10 +963,10 @@ class ViddlApp(App):
         # the row looking like a theme that did nothing.
         self.theme_note = theme_mod.no_colour_reason()
         self.services = services or Services(engine=Engine())
-        #: Where this run saves, once the folder screen has been used. ``None``
-        #: is the folder the command line, the settings file and the platform
-        #: already agreed on (F13); the choice only ever narrows it, for as long
-        #: as the app is open.
+        #: Where this run saves, once a folder has been chosen. ``None`` is
+        #: the folder the command line, the settings file and the platform
+        #: already agreed on (F13). A choice is written down as `download-dir`
+        #: too, so it outlives the window rather than narrowing the run only.
         self.save_dir: Optional[Path] = None
         # A link arriving from the command line or a browser hand-off is still
         # a link from outside: it is checked here as well as at the CLI.
@@ -1075,13 +1075,23 @@ class ViddlApp(App):
 
         return self.save_dir or self.services.downloads_dir()
 
-    def set_save_dir(self, folder: Path) -> None:
-        """Save here for the rest of this run, and say so where it is shown."""
+    def set_save_dir(self, folder: Path) -> bool:
+        """Save here for this run, and for the next one too (F13).
+
+        Writing the settings file is what makes the choice outlive the window.
+        It is the same ``download-dir`` the page and ``viddl --set
+        download-dir`` write, so whichever front door chose last is the folder
+        the next run starts in; ``--download-dir`` and ``VIDDL_DOWNLOAD_DIR``
+        still outrank it, as the app's own order says. Returns whether the
+        choice was kept: a file that cannot be written is not a reason to
+        refuse a folder that exists.
+        """
 
         self.save_dir = folder
         for screen in self.screen_stack:
             if isinstance(screen, OptionsScreen):
                 screen.refresh_folder()
+        return config_mod.remember_download_dir(folder)
 
     def _post(self, callback: Callable[..., Any], *args: Any) -> None:
         """Call a UI callback from a worker thread.
@@ -1377,7 +1387,11 @@ class ViddlFooter(Footer):
                     continue
                 used += width
                 if getattr(widget, "description", ""):
-                    widget.description = ""
+                    # ``Footer.compose`` says it hands back plain ``Widget``s;
+                    # they are key widgets in fact. Casting is the same
+                    # admission ``_copy_to_clipboard`` makes: one place that
+                    # knows the real type beats an ignore at every use.
+                    cast(Any, widget).description = ""
             yield widget
 
 
@@ -1706,8 +1720,19 @@ def _folder_from_text(text: str) -> Tuple[Optional[Path], str]:
     return chosen, ""
 
 
+def _folder_notice(folder: Path, kept: bool) -> str:
+    """What the screen says once a folder has been chosen (F13).
+
+    A folder that is used but not written down is said plainly, because the
+    difference only shows up at the next run — when it is too late to wonder.
+    """
+    if kept:
+        return f"Downloads will be saved to {folder}, and remembered for next time."
+    return f"Downloads will be saved to {folder} for now; Viddl could not remember it."
+
+
 class FolderScreen(ViddlScreen):
-    """Beside the qualities screen: where the next downloads go.
+    """Beside the qualities screen: a typed path, when no chooser opened.
 
     The folder is otherwise a command-line setting (``--download-dir``, or
     ``viddl --set download-dir``), and the qualities screen can only say where
@@ -1716,14 +1741,27 @@ class FolderScreen(ViddlScreen):
     quality is taken, the choice costs nothing: no download is running, and no
     part file is waiting in a folder it expects.
 
-    The choice lasts for this run, like the theme, and for the same reason:
-    writing the settings file is ``--set``'s job, so a keystroke does not
-    quietly leave one behind. The note under the box says how to keep it.
+    *Change folder* opens the desktop's own folder chooser first (F13), which
+    is the window every other program on the computer opens. This screen is
+    where a machine without one still works: an SSH session, a container or a
+    server has no dialog to show, and typing the whole path is the answer that
+    does not need a desktop.
+
+    The choice is written to the settings file as ``download-dir`` — the same
+    setting the page and ``viddl --set download-dir`` write — so the next run
+    starts there too. ``--download-dir`` and ``VIDDL_DOWNLOAD_DIR`` still
+    outrank it, and the note under the box says so.
     """
 
     BINDINGS: ClassVar[List[BindingType]] = [
         Binding("escape", "go_back", "Back", show=True),
     ]
+
+    def __init__(self, status: str = "") -> None:
+        super().__init__()
+        #: Why the chooser did not open, when that is how this screen was
+        #: reached. Empty when there was nothing to explain.
+        self.status = status
 
     def compose(self) -> ComposeResult:
         with Vertical(id="folder-panel", classes="panel"):
@@ -1731,7 +1769,9 @@ class FolderScreen(ViddlScreen):
             # One line, not two: the panel is a fixed 86 columns, so a longer
             # sentence strands its last word and reads like a stray label.
             yield Static(
-                "An existing folder as a whole path — from the drive, or from ~.",
+                _plain(self.status)
+                if self.status
+                else "An existing folder as a whole path — from the drive, or from ~.",
                 id="folder-status",
             )
             yield Input(placeholder="~/Videos", id="folder-input")
@@ -1739,7 +1779,7 @@ class FolderScreen(ViddlScreen):
                 yield Button("Use it", variant="primary", id="use")
                 yield Button("Back", id="back")
             yield Static(
-                "To keep a folder between runs: viddl --set download-dir <folder>",
+                "Kept for next time too — viddl --download-dir overrides it for one run.",
                 id="folder-note",
             )
         yield ViddlFooter()
@@ -1773,9 +1813,9 @@ class FolderScreen(ViddlScreen):
             self.query_one("#folder-status", Static).update(_plain(problem))
             field.focus()
             return
-        self.app.set_save_dir(folder)
+        kept = self.app.set_save_dir(folder)
         self.app.pop_screen()
-        self.app.notify(f"Downloads will be saved to {folder}.", timeout=5)
+        self.app.notify(_folder_notice(folder, kept), timeout=5)
 
 
 def _url_from_scheme(raw: str) -> str:
@@ -2041,7 +2081,9 @@ class OptionsScreen(ViddlScreen):
         Binding("t", "extra('cover')", "Cover image", show=False),
         # Where the file will land, changed from the screen that says where it
         # will land (F13): Ctrl+S cannot be a letter typed into the link box.
-        Binding("ctrl+s", "change_folder", "Save to", show=True),
+        # Named after the window it opens, not after the sentence it changes,
+        # so the F1 page says what the key actually does (U5).
+        Binding("ctrl+s", "change_folder", "Change folder", show=True),
     ]
 
     def compose(self) -> ComposeResult:
@@ -2563,9 +2605,43 @@ class OptionsScreen(ViddlScreen):
         self.refresh_note()
 
     def action_change_folder(self) -> None:
-        """Ask where the next download goes, while nothing is running yet."""
+        """Open the desktop's folder chooser, while nothing is running yet (F13)."""
 
-        self.app.push_screen(FolderScreen())
+        self.pick_folder()
+
+    @work(thread=True, exclusive=True, group="folder-picker")
+    def pick_folder(self) -> None:
+        """Open the chooser off the event loop, and come back with its answer.
+
+        The dialog is somebody else's window: it stays open until a person
+        answers it, so waiting for it here would freeze a screen that is
+        otherwise idle and make a slow choice look like a hang.
+        """
+        try:
+            start: Optional[Path] = self.app.downloads_dir()
+        except OSError:  # pragma: no cover - a home directory that cannot be read
+            start = None
+        folder, problem = folderpick.choose_folder(start)
+        self.app._post(self.picked_folder, folder, problem)
+
+    def picked_folder(self, folder: Optional[Path], problem: str) -> None:
+        """Take the folder the chooser returned, or say why it did not open."""
+
+        if not self.is_mounted:
+            # The screen was left while the dialog was open, so there is nobody
+            # waiting for this answer any more.
+            return
+        if folder is not None:
+            kept = self.app.set_save_dir(folder)
+            self.notify(_folder_notice(folder, kept), timeout=5)
+            return
+        if not problem:
+            # The dialog was closed: nothing changed, and the person who closed
+            # it knows that better than a message would.
+            return
+        # No dialog on this machine (or one that could not open): the typed
+        # path is the answer that still works, and the reason comes with it.
+        self.app.push_screen(FolderScreen(status=problem))
 
     def network_note(self) -> str:
         """How this session was told to use the network, when it was (F11).

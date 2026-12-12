@@ -51,6 +51,15 @@ their clipboard, their history. Production passes
 `Services(engine=Engine())` and gets the real functions; a test passes its own
 and gets a world it wrote.
 
+One call of the same kind is deliberately not a field here:
+`folderpick.choose_folder` asks the desktop for its own folder chooser, and
+both front ends need it — the app from the options screen's worker, the page
+from the request thread that opens the dialog on the machine serving it. It
+takes everything that touches the machine as a parameter instead (`platform`,
+`which`, `runner`), so `tests/test_folderpick.py` decides every branch without
+opening a window, and a machine with no desktop gets a sentence rather than a
+dialog that never appears.
+
 The reason is not tidiness. A screen is a sequence of states — waiting, stale
 engine, sign-in needed, retrying, failed — and the only way to see a state is to
 drive the screen there. `tests/test_tui.py`, `tests/test_playlist.py`,

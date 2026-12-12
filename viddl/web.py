@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple, cast
 from urllib.parse import urlsplit
 
-from . import appdata, config, history, search
+from . import appdata, config, folderpick, history, search
 from .download import DownloadCancelled, DownloadJob, Progress, probe_video
 from .engine import Engine, ToolError
 from .extras import Extras
@@ -103,22 +103,6 @@ def _json(payload: Any) -> bytes:
     return json.dumps(payload, ensure_ascii=False).encode("utf-8")
 
 
-def _remember_folder(path: Path) -> bool:
-    """Store a chosen folder in the settings file, or say it did not stick.
-
-    It is the same ``download-dir`` that ``viddl --set download-dir`` writes
-    (F13), so the terminal app starts in that folder too: the page is a second
-    front door to the same downloads, not a setting of its own. A file that
-    cannot be written is not a reason to refuse a folder that exists — the
-    page saves there for this visit, and the page says the choice was not kept.
-    """
-    try:
-        config.set_value("download-dir", str(path))
-    except (OSError, ValueError):
-        return False
-    return True
-
-
 @dataclass
 class _Job:
     """One download as the page sees it: what was asked, and how it went."""
@@ -152,7 +136,8 @@ class WebApp:
         live_from_start: bool = False,
         downloads_dir: Optional[Callable[[], Path]] = None,
         recent: Callable[[], List[history.Entry]] = history.entries,
-        remember: Callable[[Path], bool] = _remember_folder,
+        remember: Callable[[Path], bool] = config.remember_download_dir,
+        picker: Callable[[Optional[Path]], Tuple[Optional[Path], str]] = folderpick.choose_folder,
         probe: Callable[..., MediaInfo] = probe_video,
         make_job: Callable[..., DownloadJob] = DownloadJob,
     ) -> None:
@@ -170,6 +155,9 @@ class WebApp:
         self.downloads_dir = downloads_dir or appdata.downloads_dir
         self._recent = recent
         self._remember = remember
+        #: The desktop's folder chooser, opened on this computer because the
+        #: page cannot browse it. Injectable so a test never opens a dialog.
+        self._pick = picker
         #: Where this page saves, once somebody has said. ``None`` is the
         #: folder the app was started with. A choice made here is written to
         #: the settings file as well, so the next run starts on it too.
@@ -369,8 +357,8 @@ class WebApp:
         is a power the page does not need — the terminal and the user's own
         file manager can do that, and a typo then costs a message rather than
         a tree of folders nobody asked for. The choice is written to the
-        settings file (see :func:`_remember_folder`), so a restart does not
-        ask again.
+        settings file (see :func:`viddl.config.remember_download_dir`), so a
+        restart does not ask again.
         """
         raw = str(text or "").strip().strip('"').strip("'")
         if not raw:
@@ -401,6 +389,26 @@ class WebApp:
             )
         self._folder = chosen
         return {"path": str(chosen), "remembered": bool(self._remember(chosen))}
+
+    def browse_folder(self) -> Dict[str, Any]:
+        """Open this computer's folder chooser and use what it returns (F13).
+
+        The browser cannot see the filesystem, so the chooser is opened *here*,
+        on the machine serving the page — the same window the terminal's
+        *Change folder* button opens. The request waits for the answer, which is
+        why the page shows the button as busy until the dialog closes; the
+        folder that comes back is checked and remembered exactly as a typed one
+        is, so the two ways of choosing cannot disagree.
+        """
+        chosen, problem = self._pick(self.folder())
+        if problem:
+            raise Refused(problem, "Type the folder's path instead.")
+        if chosen is None:
+            # The dialog was closed: the page keeps saving where it already was.
+            return {"cancelled": True}
+        answer = self.set_folder(str(chosen))
+        answer["cancelled"] = False
+        return answer
 
     def snapshot(self, job_id: str) -> Dict[str, Any]:
         """Where a download is now, as one object."""
@@ -580,6 +588,10 @@ class _Handler(BaseHTTPRequestHandler):
             return self._answer(lambda: app.lookup(str(body.get("url") or "")))
         if rest == ["api", "folder"]:
             return self._answer(lambda: app.set_folder(str(body.get("path") or "")))
+        if rest == ["api", "folder", "browse"]:
+            # No body is read from it: the folder comes from a dialog on this
+            # computer, not from anything the page sent.
+            return self._answer(app.browse_folder)
         if rest == ["api", "download"]:
             return self._answer(
                 lambda: app.start(str(body.get("url") or ""), str(body.get("option") or "")),
@@ -721,7 +733,8 @@ def build_server(
     live_from_start: bool = False,
     downloads_dir: Optional[Callable[[], Path]] = None,
     recent: Callable[[], List[history.Entry]] = history.entries,
-    remember: Callable[[Path], bool] = _remember_folder,
+    remember: Callable[[Path], bool] = config.remember_download_dir,
+    picker: Callable[[Optional[Path]], Tuple[Optional[Path], str]] = folderpick.choose_folder,
     probe: Callable[..., MediaInfo] = probe_video,
     make_job: Callable[..., DownloadJob] = DownloadJob,
 ) -> Tuple[_Server, str]:
@@ -742,6 +755,7 @@ def build_server(
         downloads_dir=downloads_dir,
         recent=recent,
         remember=remember,
+        picker=picker,
         probe=probe,
         make_job=make_job,
     )
