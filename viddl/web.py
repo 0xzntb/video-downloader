@@ -395,7 +395,10 @@ class WebApp:
 
         The browser cannot see the filesystem, so the chooser is opened *here*,
         on the machine serving the page — the same window the terminal's
-        *Change folder* button opens. The request waits for the answer, which is
+        *Change folder* button opens, from the same :mod:`viddl.folderpick`, so
+        a name with accents in it arrives whole here as it does there (on
+        Windows the dialog's answer is base64, not the console's code page).
+        The request waits for the answer, which is
         why the page shows the button as busy until the dialog closes; the
         folder that comes back is checked and remembered exactly as a typed one
         is, so the two ways of choosing cannot disagree.

@@ -36,6 +36,9 @@ const DEFAULT_FOLDER = 'C:\\Users\\you\\Downloads';
 //: Accented on purpose: the answer is UTF-8 all the way to this string, and a
 //: folder that arrives with replacement characters is a different folder.
 const BROWSED_FOLDER = 'E:\\Letöltések\\Videók';
+//: The answer to a *second* Browse…, after a folder was already chosen: the
+//: button keeps opening the dialog instead of becoming a dead end (F13).
+const BROWSED_AGAIN = 'E:\\Letöltések\\Videók\\Mentés';
 
 const FILES = {
   '/': 'index.html',
@@ -148,6 +151,12 @@ function serve(options = {}) {
   //: One entry per *Browse…* click — ``chosen`` or ``cancelled`` — so the test
   //: can say the dialog was asked for rather than a path typed into the box.
   const browsed = [];
+  //: The folder in force when each click arrived. The real dialog opens on the
+  //: folder in force, so the second click is a second answer and not a repeat.
+  const browseStarts = [];
+  //: What the chooser answers, in order. The last entry repeats, so a test can
+  //: click twice without naming a folder for every click.
+  const browseAnswers = options.browseAnswers || [BROWSED_FOLDER];
   //: A person who closes the dialog instead of picking a folder answers
   //: nothing, and nothing is the answer the page has to leave alone.
   const browseChooses = !options.browseCancelled;
@@ -177,10 +186,11 @@ function serve(options = {}) {
       // closed it, which changes nothing.
       return readBody(request, () => {
         browsed.push(browseChooses ? 'chosen' : 'cancelled');
+        browseStarts.push(folder);
         if (!browseChooses) {
           return answer(response, 200, JSON.stringify({ cancelled: true }));
         }
-        folder = BROWSED_FOLDER;
+        folder = browseAnswers[Math.min(browsed.length - 1, browseAnswers.length - 1)];
         answer(
           response,
           200,
@@ -214,6 +224,7 @@ function serve(options = {}) {
         url: `http://127.0.0.1:${server.address().port}/`,
         looked,
         browsed,
+        browseStarts,
         close: () => new Promise((done) => server.close(done)),
       });
     });
@@ -327,6 +338,40 @@ test('Browse… opens the folder chooser and keeps what it answers', async () =>
     // One request, and it asked the server to open the dialog: a typed path
     // never reaches this endpoint.
     assert.deepStrictEqual(site.browsed, ['chosen']);
+    assert.strictEqual(await page.locator('#folder-browse').isEnabled(), true);
+  } finally {
+    await browser.close();
+    await site.close();
+  }
+});
+
+test('Browse… opens again, on the folder the last answer gave', async () => {
+  const site = await serve({ browseAnswers: [BROWSED_FOLDER, BROWSED_AGAIN] });
+  const { browser, page } = await open(site);
+  try {
+    // First pick: the accented folder arrives whole, not as a row of
+    // replacement characters, so the page saves into the folder that was picked.
+    await page.locator('#where summary').click();
+    await page.click('#folder-browse');
+    await page.waitForFunction(
+      (wanted) => document.querySelector('#folder-path').textContent === wanted,
+      BROWSED_FOLDER,
+      { timeout: 5000 }
+    );
+
+    // A folder is chosen now, and the button still opens the dialog — on that
+    // folder — and the second answer is kept too (F13).
+    await page.locator('#where summary').click();
+    await page.click('#folder-browse');
+    await page.waitForFunction(
+      (wanted) => document.querySelector('#folder-path').textContent === wanted,
+      BROWSED_AGAIN,
+      { timeout: 5000 }
+    );
+
+    assert.deepStrictEqual(site.browsed, ['chosen', 'chosen']);
+    assert.deepStrictEqual(site.browseStarts, [DEFAULT_FOLDER, BROWSED_FOLDER]);
+    assert.strictEqual(await page.locator('#folder-input').inputValue(), BROWSED_AGAIN);
     assert.strictEqual(await page.locator('#folder-browse').isEnabled(), true);
   } finally {
     await browser.close();
