@@ -28,8 +28,9 @@ def finished(returncode: int = 0, stdout: str = "", stderr: str = ""):
     return subprocess.CompletedProcess([], returncode, stdout, stderr)
 
 
-def test_windows_opens_the_shell_s_folder_browser():
-    start = Path("C:/Users/me/Downloads")
+def test_windows_opens_the_shell_s_folder_browser(tmp_path):
+    start = tmp_path / "Downloads"
+    start.mkdir()
     argv = folderpick.command(
         start, platform=WINDOWS, which=which_only("powershell")
     )
@@ -44,8 +45,11 @@ def test_windows_opens_the_shell_s_folder_browser():
     assert "ToBase64String" in script
     assert "Write-Output $dialog.SelectedPath" not in script
     # It opens on the folder in force, and never makes one: a typo should cost
-    # a message, not a tree of folders nobody asked for.
-    assert str(start) in script
+    # a message, not a tree of folders nobody asked for. The folder comes from
+    # the environment rather than from this text — see
+    # test_a_powershell_path_with_a_quote_survives.
+    assert folderpick.START_VARIABLE in script
+    assert str(start) not in script
     assert "$dialog.ShowNewFolderButton = $false" in script
 
 
@@ -54,14 +58,50 @@ def test_a_newer_powershell_is_used_when_that_is_what_the_machine_has():
     assert argv is not None and Path(argv[0]).name == "pwsh"
 
 
-def test_a_powershell_path_with_a_quote_survives():
-    """A folder may be called ``O'Brien``: the shell's own quoting is used."""
-    start = Path("C:/Users/O'Brien")
-    argv = folderpick.command(
-        start, platform=WINDOWS, which=which_only("powershell")
-    )
+def test_a_powershell_path_with_a_quote_survives(tmp_path):
+    """A folder may be called ``O'Brien`` or hold a mangled ``”``: no quoting.
+
+    PowerShell reads the typographic quotes a wrongly decoded name can hold as
+    quotes of its own, so a path written into the script ended a quoted string
+    early and the whole script became a parse error — a *Change folder* button
+    that opened nothing once a folder had been chosen (F13). The path is handed
+    over in the child's environment, which nothing parses.
+    """
+    start = tmp_path / "Let”lt‚sek"
+    start.mkdir()
+    argv = folderpick.command(start, platform=WINDOWS, which=which_only("powershell"))
     assert argv is not None
-    assert "'" + str(start).replace("'", "''") + "'" in argv[-1]
+    assert str(start) not in argv[-1]
+
+    seen = {}
+
+    def runner(command, **kwargs):
+        seen.update(kwargs)
+        return finished(stdout=base64.b64encode(str(start).encode("utf-8")).decode("ascii"))
+
+    folder, problem = folderpick.choose_folder(
+        start, platform=WINDOWS, which=which_only("powershell"), runner=runner
+    )
+    assert (folder, problem) == (start, "")
+    assert seen["env"][folderpick.START_VARIABLE] == str(start)
+
+
+def test_a_start_that_is_not_there_is_not_offered(tmp_path):
+    """A remembered folder somebody deleted is not where the dialog opens."""
+    seen = {}
+
+    def runner(command, **kwargs):
+        seen.update(kwargs)
+        return finished(stdout=base64.b64encode(str(tmp_path).encode("utf-8")).decode("ascii"))
+
+    folder, problem = folderpick.choose_folder(
+        tmp_path / "nowhere",
+        platform=WINDOWS,
+        which=which_only("powershell"),
+        runner=runner,
+    )
+    assert (folder, problem) == (tmp_path, "")
+    assert seen["env"] is None
 
 
 def test_a_mac_asks_applescript_to_choose_a_folder():

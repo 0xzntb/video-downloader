@@ -24,10 +24,18 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 #: What the dialog asks. Short, because a chooser shows it in a title bar.
 PROMPT = "Where should downloads go?"
+
+#: Where the folder the dialog opens on is handed to PowerShell. Not in the
+#: script text: PowerShell reads the typographic quotes a mangled folder name
+#: may hold (``”``, ``‚``) as quotes of its own, which ends a quoted string
+#: early and makes the whole script a parse error — a dialog that never opens
+#: for anybody who has picked a folder before. An environment variable is never
+#: parsed, so no name can break it.
+START_VARIABLE = "VIDDL_FOLDER_START"
 
 #: How long a dialog may stay open before the caller gives up on it. Long
 #: enough to browse to a slow drive, short enough that a dialog nobody noticed
@@ -40,9 +48,11 @@ CANCELLED: Tuple[None, str] = (None, "")
 
 Which = Callable[[str], Optional[str]]
 
-#: The Windows dialog, with ``{start}`` replaced by the folder to open on and
-#: ``{prompt}`` by the question. Creating a folder is not offered: the same rule
-#: the typed path follows (a typo should cost a message, not a tree of folders).
+#: The Windows dialog, with ``{prompt}`` replaced by the question. The folder it
+#: opens on comes from :data:`START_VARIABLE` rather than from this text, so a
+#: name the shell would misread cannot break the script. Creating a folder is
+#: not offered: the same rule the typed path follows (a typo should cost a
+#: message, not a tree of folders).
 _WINDOWS_SCRIPT = (
     # The answer leaves as base64 of its UTF-8 bytes, because PowerShell's
     # stdout is written in the console's code page and Python decodes it in
@@ -54,7 +64,8 @@ _WINDOWS_SCRIPT = (
     "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog; "
     "$dialog.Description = {prompt}; "
     "$dialog.ShowNewFolderButton = $false; "
-    "{start}"
+    f"if ($env:{START_VARIABLE}) "
+    f"{{ $dialog.SelectedPath = $env:{START_VARIABLE} }}; "
     "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
     "{ $bytes = [System.Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath); "
     "Write-Output ([Convert]::ToBase64String($bytes)) }"
@@ -88,7 +99,10 @@ def command(
     """The argv that opens this desktop's folder chooser, or ``None``.
 
     ``start`` is the folder the dialog opens on, so the folder in force is one
-    click away instead of a place to walk to again. ``platform`` and ``which``
+    click away instead of a place to walk to again. On Windows it travels in
+    :data:`START_VARIABLE`, which :func:`choose_folder` puts in the child's
+    environment; every other chooser takes it as one argument, where quoting is
+    the caller's problem and no shell reads it. ``platform`` and ``which``
     are asked for rather than assumed, the same way the notifier decides between
     ``notify-send``, ``osascript`` and PowerShell: a machine that has none of
     them gets no dialog instead of a command that fails.
@@ -101,10 +115,7 @@ def command(
         program = which("powershell") or which("pwsh")
         if program is None:
             return None
-        script = _WINDOWS_SCRIPT.replace("{prompt}", _powershell_quote(PROMPT)).replace(
-            "{start}",
-            f"$dialog.SelectedPath = {_powershell_quote(folder)}; " if folder else "",
-        )
+        script = _WINDOWS_SCRIPT.replace("{prompt}", _powershell_quote(PROMPT))
         # ``-STA`` because the dialog is a COM object: the Windows PowerShell
         # that ships with the system is single-threaded already, and a newer
         # pwsh is asked for the same apartment rather than trusting a default.
@@ -169,6 +180,21 @@ def _path_from_answer(text: str, platform: str) -> Tuple[Optional[str], str]:
         return None, "The folder chooser's answer could not be read on this computer."
 
 
+def _a_folder(start: Optional[Path]) -> Optional[Path]:
+    """``start`` when it is a folder that is there, and ``None`` otherwise.
+
+    A remembered folder can be a name that arrived wrong, or one somebody
+    deleted since. Opening the dialog on a folder that does not exist helps
+    nobody, so it opens on whatever the desktop shows first instead.
+    """
+    if start is None:
+        return None
+    try:
+        return start if start.is_dir() else None
+    except OSError:  # pragma: no cover - a folder on a drive that went away
+        return None
+
+
 def _closed_by_the_person(returncode: int, stderr: str) -> bool:
     """Whether a failure is just somebody pressing *Cancel*.
 
@@ -206,15 +232,27 @@ def choose_folder(
     that was picked.
     """
     platform = sys.platform if platform is None else platform
+    start = _a_folder(start)
     argv = command(start, platform=platform, which=which)
     if argv is None:
         return None, "There is no folder chooser on this computer."
     run = subprocess.run if runner is None else runner
+    env: Optional[Dict[str, str]] = None
+    if _is_windows(platform) and start is not None:
+        # The folder to open on travels beside the script, never inside it: a
+        # name with a typographic quote in it would end a quoted string and
+        # turn the script into a parse error, which is a dialog that cannot
+        # open at all once a folder has been chosen (F13).
+        env = {**os.environ, START_VARIABLE: str(start)}
     if _is_windows(platform) and runner is None:
         _let_the_dialog_come_to_the_front()
     try:
         finished = run(
-            argv, capture_output=True, encoding="utf-8", timeout=TIMEOUT_SECONDS
+            argv,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=TIMEOUT_SECONDS,
+            env=env,
         )
     except UnicodeDecodeError:
         # Bytes nobody can agree on the meaning of. A path guessed from them is

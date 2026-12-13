@@ -120,6 +120,13 @@ next one — so a reader can always tell what they have from what they do not.
 
 ### Fixed
 
+- **"Change folder" opens the chooser even after a folder was chosen.** The
+  remembered folder was written into the PowerShell script as text, and
+  PowerShell reads the typographic quotes a wrongly decoded name can hold
+  (`”`, `‚`) as quotes of its own — so the script became a parse error and no
+  dialog opened at all. The folder now reaches the dialog in the child's
+  environment, which nothing parses. A remembered folder that no longer exists
+  is not used as the place to open on.
 - **A folder with accents in its name survives the chooser.** The dialog's
   answer was decoded with the machine's locale while the dialog wrote it in the
   console's code page — on Windows those are often two different answers — so a
