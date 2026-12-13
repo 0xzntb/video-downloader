@@ -124,9 +124,11 @@ next one — so a reader can always tell what they have from what they do not.
   answer was decoded with the machine's locale while the dialog wrote it in the
   console's code page — on Windows those are often two different answers — so a
   folder called `Letöltések\Videók` came back as replacement characters and the
-  download made a new folder beside the one that was picked. The answer is read
-  as UTF-8, and a path that is not an existing folder is refused and handed to
-  the box that takes a typed path instead of to a download.
+  download made a new folder beside the one that was picked. On Windows the
+  dialog now prints its answer as base64, so the name never passes through a
+  code page at all (everywhere else it is read as UTF-8), and a path that is not
+  an existing folder is refused and handed to the box that takes a typed path
+  instead of to a download.
 - **A short window scrolls instead of hiding its last row.** The footer docks
   over the bottom of the window, but a screen laid its panel out against the
   full height anyway, so on a terminal shorter than roughly 22 rows the panel

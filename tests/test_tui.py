@@ -1167,6 +1167,39 @@ async def test_change_folder_opens_the_desktop_chooser(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_button_opens_the_chooser_again_after_a_folder_was_chosen(
+    tmp_path, monkeypatch
+):
+    """A folder already chosen is where the next dialog starts, not a dead end (F13)."""
+    first = tmp_path / "Videos"
+    second = tmp_path / "Clips"
+    first.mkdir()
+    second.mkdir()
+    answers = [first, second]
+    asked = []
+
+    def chooser(start=None):
+        asked.append(start)
+        return answers[len(asked) - 1], ""
+
+    monkeypatch.setattr("viddl.folderpick.choose_folder", chooser)
+    app = ViddlApp(initial_url=URL, services=make_services(tmp_path))
+    async with app.run_test(size=(100, 32)) as pilot:
+        await settle(pilot)
+        await pilot.click("#change-folder")
+        await settle(pilot)
+        assert app.save_dir == first
+
+        # The button keeps opening the same window, and the dialog it opens is
+        # the one the folder now in force is already selected in.
+        await pilot.click("#change-folder")
+        await settle(pilot)
+        assert asked == [tmp_path / "Downloads", first]
+        assert app.save_dir == second
+        assert str(second) in shown(app.screen, "#options-note")
+
+
+@pytest.mark.asyncio
 async def test_closing_the_chooser_changes_nothing(tmp_path, monkeypatch):
     """A closed dialog is not an error, and not a new folder (F13)."""
     monkeypatch.setattr("viddl.folderpick.choose_folder", lambda start=None: (None, ""))

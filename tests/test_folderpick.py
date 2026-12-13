@@ -7,6 +7,7 @@ dialog, which would be a test nobody could finish on a laptop.
 
 from __future__ import annotations
 
+import base64
 import subprocess
 import sys
 from pathlib import Path
@@ -38,9 +39,10 @@ def test_windows_opens_the_shell_s_folder_browser():
     assert "-STA" in argv
     script = argv[-1]
     assert "FolderBrowserDialog" in script
-    # The answer goes out as UTF-8, so a folder called "Letöltések" is the one
-    # that comes back rather than a row of replacement characters.
-    assert "UTF8Encoding" in script
+    # The answer leaves as base64, so a folder called "Letöltések" is the one
+    # that comes back: the console's code page never sees the name.
+    assert "ToBase64String" in script
+    assert "Write-Output $dialog.SelectedPath" not in script
     # It opens on the folder in force, and never makes one: a typo should cost
     # a message, not a tree of folders nobody asked for.
     assert str(start) in script
@@ -138,6 +140,37 @@ def test_a_folder_named_with_accents_comes_back_whole(tmp_path):
         platform=LINUX, which=which_only("zenity"), runner=runner
     )
     assert (folder, problem) == (chosen, "")
+
+
+def test_windows_reads_the_answer_as_base64(tmp_path):
+    """The dialog's path crosses the console as base64, so no code page hurts it.
+
+    This is the shape the Windows dialog prints: the name is UTF-8 bytes turned
+    into ASCII, so an accented folder arrives whole. Reading such an answer as
+    text was how a chosen ``Videók`` turned into a folder that did not exist and
+    the screen fell back to asking for a typed path (F13).
+    """
+    chosen = tmp_path / "Letöltések" / "Videók"
+    chosen.mkdir(parents=True)
+    answer = base64.b64encode(str(chosen).encode("utf-8")).decode("ascii")
+
+    folder, problem = folderpick.choose_folder(
+        platform=WINDOWS,
+        which=which_only("powershell"),
+        runner=lambda *a, **k: finished(stdout=answer + "\r\n"),
+    )
+    assert (folder, problem) == (chosen, "")
+
+
+def test_windows_refuses_an_answer_it_cannot_decode():
+    """An answer in the wrong shape is a message, not a folder name guessed at."""
+    folder, problem = folderpick.choose_folder(
+        platform=WINDOWS,
+        which=which_only("powershell"),
+        runner=lambda *a, **k: finished(stdout="C:\\Users\\me\\Videos\r\n"),
+    )
+    assert folder is None
+    assert "could not be read" in problem
 
 
 def test_an_answer_that_is_not_a_folder_is_refused(tmp_path):

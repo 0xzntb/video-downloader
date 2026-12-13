@@ -17,6 +17,8 @@ is the only thing that works there.
 
 from __future__ import annotations
 
+import base64
+import ctypes
 import os
 import shutil
 import subprocess
@@ -42,20 +44,20 @@ Which = Callable[[str], Optional[str]]
 #: ``{prompt}`` by the question. Creating a folder is not offered: the same rule
 #: the typed path follows (a typo should cost a message, not a tree of folders).
 _WINDOWS_SCRIPT = (
-    # The answer goes out as UTF-8: a folder can be called "Letöltések", and
-    # the code page PowerShell would pick for a redirected console is not the
-    # one Python decodes with. If the assignment itself is refused (a session
-    # with no console at all), the command still runs and the strict decode in
-    # :func:`choose_folder` decides what to make of the bytes.
-    "try { [Console]::OutputEncoding = "
-    "New-Object System.Text.UTF8Encoding($false) } catch { }; "
+    # The answer leaves as base64 of its UTF-8 bytes, because PowerShell's
+    # stdout is written in the console's code page and Python decodes it in
+    # the locale's: on an accented folder the two disagree, and a folder called
+    # "Letöltések" arrives as a name that is not on the disk. Base64 is plain
+    # ASCII, so every code page agrees on every character of it, and the name
+    # itself never has to pass through one.
     "Add-Type -AssemblyName System.Windows.Forms | Out-Null; "
     "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog; "
     "$dialog.Description = {prompt}; "
     "$dialog.ShowNewFolderButton = $false; "
     "{start}"
     "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) "
-    "{ Write-Output $dialog.SelectedPath }"
+    "{ $bytes = [System.Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath); "
+    "Write-Output ([Convert]::ToBase64String($bytes)) }"
 )
 
 
@@ -131,6 +133,42 @@ def command(
     return None
 
 
+def _let_the_dialog_come_to_the_front() -> None:
+    """Allow the chooser to put itself in front of the terminal (Windows).
+
+    Windows lets a new window take the foreground only when the process that
+    made it was given that right; without it the dialog can open behind a
+    terminal that fills the screen, which looks exactly like a button that did
+    nothing. Best effort: a machine that refuses the call still gets the dialog,
+    just wherever Windows chooses to put it.
+    """
+    try:
+        windows = getattr(ctypes, "windll", None)
+        if windows is not None:
+            windows.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY
+    except Exception:  # pragma: no cover - a desktop that refuses to say
+        pass
+
+
+def _path_from_answer(text: str, platform: str) -> Tuple[Optional[str], str]:
+    """The path the chooser printed, or why it cannot be read.
+
+    Windows prints base64, so the name is decoded from bytes this program
+    chose rather than from a code page the console chose. Every other chooser
+    prints text, which is read as UTF-8: a terminal that is not set to UTF-8
+    gets the typed box instead of a name that only looks like the one picked.
+    """
+    if not _is_windows(platform):
+        return text, ""
+    try:
+        return base64.b64decode(text, validate=True).decode("utf-8"), ""
+    except (ValueError, UnicodeDecodeError):
+        # Bytes nobody can agree on the meaning of. A path guessed from them is
+        # worse than none: it would name a folder that does not exist, and the
+        # typed box is the answer that still works (F13).
+        return None, "The folder chooser's answer could not be read on this computer."
+
+
 def _closed_by_the_person(returncode: int, stderr: str) -> bool:
     """Whether a failure is just somebody pressing *Cancel*.
 
@@ -159,17 +197,21 @@ def choose_folder(
     already know — or there was no dialog to open, which comes back as a
     sentence the screen can show beside the box that takes a path instead.
 
-    The answer is read as UTF-8 rather than with the machine's locale. A folder
-    may be called ``Letöltések``, and on Windows the code page the dialog writes
-    in (the console's) and the one Python would decode with (the locale's) are
-    different answers to that — which is how a chosen ``Videók`` used to arrive
-    full of replacement characters, with the download making a new folder next
-    to the one that was picked.
+    A folder may be called ``Letöltések``, so the answer is never left to the
+    machine's code pages: on Windows the dialog prints base64 (see
+    :data:`_WINDOWS_SCRIPT`), and everywhere else the text is read as UTF-8.
+    The console's code page and the locale's are two different answers to the
+    same bytes, which is how a chosen ``Videók`` used to arrive as a name that
+    was not on the disk — and the download made a new folder beside the one
+    that was picked.
     """
+    platform = sys.platform if platform is None else platform
     argv = command(start, platform=platform, which=which)
     if argv is None:
         return None, "There is no folder chooser on this computer."
     run = subprocess.run if runner is None else runner
+    if _is_windows(platform) and runner is None:
+        _let_the_dialog_come_to_the_front()
     try:
         finished = run(
             argv, capture_output=True, encoding="utf-8", timeout=TIMEOUT_SECONDS
@@ -191,6 +233,9 @@ def choose_folder(
         return None, f"The folder chooser could not be opened ({reason})."
     if not chosen:
         return CANCELLED
+    chosen, problem = _path_from_answer(chosen, platform)
+    if chosen is None:
+        return None, problem
     folder = Path(chosen)
     try:
         there = folder.is_dir()
